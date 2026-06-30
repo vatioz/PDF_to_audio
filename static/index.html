@@ -157,6 +157,34 @@
       text-align: left;
     }
 
+    /* ── Upload options (voice + LLM toggle) ── */
+    .upload-options {
+      display: flex;
+      gap: 20px;
+      align-items: center;
+      margin-top: 16px;
+      flex-wrap: wrap;
+    }
+    .option-label {
+      font-size: 0.82rem;
+      color: #555;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .option-select {
+      font-size: 0.82rem;
+      padding: 4px 8px;
+      border: 1px solid #d0d0d0;
+      border-radius: 5px;
+      background: #fff;
+      color: #222;
+      cursor: pointer;
+    }
+    .option-check { user-select: none; }
+    .option-check input[type="checkbox"] { cursor: pointer; width: 14px; height: 14px; }
+
     /* Hidden utility */
     .hidden { display: none !important; }
   </style>
@@ -173,6 +201,22 @@
       <p>Click to select a PDF, or drag &amp; drop here</p>
       <p class="file-chosen hidden" id="file-chosen-name"></p>
       <input type="file" id="file-input" accept=".pdf" style="display:none">
+    </div>
+    <div class="upload-options">
+      <label class="option-label">Voice
+        <select id="voice-select" class="option-select">
+          <option value="en-US-Ava:DragonHDLatestNeural">Ava (Dragon HD)</option>
+          <option value="en-US-Andrew:DragonHDLatestNeural">Andrew (Dragon HD)</option>
+          <option value="en-US-Adam:DragonHDLatestNeural">Adam (Dragon HD)</option>
+          <option value="en-US-Alloy:DragonHDLatestNeural">Alloy (Dragon HD)</option>
+          <option value="en-US-Aria:DragonHDLatestNeural">Aria (Dragon HD)</option>
+          <option value="en-US-Nova:DragonHDLatestNeural">Nova (Dragon HD)</option>
+        </select>
+      </label>
+      <label class="option-label option-check">
+        <input type="checkbox" id="skip-llm-check">
+        Skip AI cleaning
+      </label>
     </div>
     <button class="btn btn-primary" id="convert-btn" disabled>Convert to Audio</button>
   </div>
@@ -193,6 +237,7 @@
       <div class="check-icon">✅</div>
       <p>Your audio is ready.</p>
       <p class="status-detail" id="done-filename"></p>
+      <p class="status-detail" id="done-voice"></p>
       <a class="btn btn-success" id="download-link" href="#">⬇ Download Audio</a>
     </div>
     <button class="btn btn-ghost" id="new-btn">Convert another PDF</button>
@@ -215,6 +260,7 @@
   let pollTimer = null;
   let currentJobId = null;
   let selectedFile = null;
+  let selectedVoiceId = null;
 
   // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -243,10 +289,12 @@
     stopPolling();
     currentJobId = null;
     selectedFile = null;
+    selectedVoiceId = null;
     localStorage.removeItem(LS_KEY);
     document.getElementById('file-input').value = '';
     document.getElementById('file-chosen-name').textContent = '';
     document.getElementById('file-chosen-name').classList.add('hidden');
+    document.getElementById('done-voice').textContent = '';
     document.getElementById('convert-btn').disabled = true;
     show('upload');
   }
@@ -298,8 +346,13 @@
     show('status');
     setStatusText('Extracting text from PDF…', 'Connecting to Azure Document Intelligence');
 
+    selectedVoiceId = document.getElementById('voice-select').value;
+    const skipLlm = document.getElementById('skip-llm-check').checked;
+
     const formData = new FormData();
     formData.append('file', file);
+    formData.append('voice_id', selectedVoiceId);
+    formData.append('skip_llm_cleaning', skipLlm ? 'true' : 'false');
 
     try {
       const resp = await fetch('/upload', { method: 'POST', body: formData });
@@ -333,7 +386,7 @@
     if (status === 'done') {
       stopPolling();
       localStorage.removeItem(LS_KEY);
-      showDone(currentJobId, filename);
+      showDone(currentJobId, filename, selectedVoiceId);
     } else if (status === 'failed') {
       stopPolling();
       localStorage.removeItem(LS_KEY);
@@ -355,12 +408,16 @@
 
   // ── Done ──────────────────────────────────────────────────────────────────
 
-  function showDone(jobId, filename) {
+  function showDone(jobId, filename, voiceId) {
     show('done');
     const link = document.getElementById('download-link');
     link.href = `/download/${jobId}`;
     link.setAttribute('download', filename || 'audio.mp3');
     document.getElementById('done-filename').textContent = filename || '';
+    if (voiceId) {
+      const name = voiceId.replace(/^en-US-/, '').replace(/:.*$/, '');
+      document.getElementById('done-voice').textContent = `Voice: ${name}`;
+    }
   }
 
   // ── Error ─────────────────────────────────────────────────────────────────

@@ -13,6 +13,7 @@ import os
 import uuid
 import zipfile
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -21,7 +22,7 @@ from azure.core.credentials import AzureKeyCredential
 from azure.storage.blob import BlobServiceClient
 from dotenv import load_dotenv
 from openai import AzureOpenAI
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -54,7 +55,15 @@ SPEECH_KEY = _require("AZURE_SPEECH_KEY")
 STORAGE_CONN_STR = _require("AZURE_STORAGE_CONNECTION_STRING")
 STORAGE_CONTAINER = _require("AZURE_STORAGE_CONTAINER")
 
-TTS_VOICE_ID = os.getenv("TTS_VOICE_ID", "en-US-JennyNeural")
+TTS_VOICE_ID = os.getenv("TTS_VOICE_ID", "en-US-Ava:DragonHDLatestNeural")
+TTS_VOICE_IDS: list[str] = [
+    "en-US-Ava:DragonHDLatestNeural",
+    "en-US-Andrew:DragonHDLatestNeural",
+    "en-US-Adam:DragonHDLatestNeural",
+    "en-US-Alloy:DragonHDLatestNeural",
+    "en-US-Aria:DragonHDLatestNeural",
+    "en-US-Nova:DragonHDLatestNeural",
+]
 TTS_OUTPUT_FORMAT = os.getenv("TTS_OUTPUT_FORMAT", "audio-24khz-96kbitrate-mono-mp3")
 
 # Azure OpenAI — optional; if not set, LLM text cleaning is skipped
@@ -95,6 +104,9 @@ def _load_jobs() -> None:
             if job["status"] in _non_resumable:
                 job["status"] = "failed"
                 job["error"] = "Server restarted during processing. Please re-upload."
+                changed = True
+            if "created_at" not in job:
+                job["created_at"] = "2026-06-30T09:00:00"
                 changed = True
         if changed:
             _save_jobs()
@@ -187,13 +199,13 @@ def _di_extract_sync(pdf_bytes: bytes) -> str:
 # ── Azure: Speech Batch Synthesis ─────────────────────────────────────────────
 
 
-async def _submit_tts_job(job_id: str, text: str) -> None:
+async def _submit_tts_job(job_id: str, text: str, voice_id: str) -> None:
     """Submit a new batch synthesis job to Azure Speech Service."""
     url = f"{SPEECH_API_BASE}/{job_id}?api-version={SPEECH_API_VERSION}"
     payload = {
         "inputKind": "PlainText",
         "inputs": [{"content": text}],
-        "synthesisConfig": {"voice": TTS_VOICE_ID},
+        "synthesisConfig": {"voice": voice_id},
         "properties": {
             "outputFormat": TTS_OUTPUT_FORMAT,
             "concatenateResult": True,  # Azure stitches all chunks into one file
@@ -353,7 +365,7 @@ def _blob_download(conn_str: str, container: str, blob_name: str) -> bytes:
 # ── Background processing task ────────────────────────────────────────────────
 
 
-async def _process_pdf(job_id: str, pdf_bytes: bytes) -> None:
+async def _process_pdf(job_id: str, pdf_bytes: bytes, voice_id: str, skip_llm: bool) -> None:
     """
     Background task: extract text from PDF then submit the TTS batch job.
     Updates jobs[job_id] state throughout.
@@ -374,7 +386,7 @@ async def _process_pdf(job_id: str, pdf_bytes: bytes) -> None:
         _save_jobs()
 
         # ── LLM text cleaning (optional) ─────────────────────────────
-        if LLM_CLEANING_ENABLED:
+        if LLM_CLEANING_ENABLED and not skip_llm:
             jobs[job_id]["status"] = "cleaning"
             _save_jobs()
             logger.info("[%s] Running LLM text cleanup...", job_id)
@@ -383,12 +395,14 @@ async def _process_pdf(job_id: str, pdf_bytes: bytes) -> None:
             logger.info("[%s] LLM-cleaned text: %d chars.", job_id, len(text))
             jobs[job_id]["char_count"] = len(text)
             _save_jobs()
+        elif skip_llm:
+            logger.info("[%s] LLM cleaning skipped (per-request toggle).", job_id)
         else:
             logger.info("[%s] LLM cleaning skipped (AZURE_OPENAI_ENDPOINT not set).", job_id)
 
         # ── Submit TTS batch job ───────────────────────────────────
         logger.info("[%s] Submitting TTS job (%d chars).", job_id, len(text))
-        await _submit_tts_job(job_id, text)
+        await _submit_tts_job(job_id, text, voice_id)
 
         jobs[job_id]["status"] = "synthesizing"
         _save_jobs()
@@ -407,6 +421,8 @@ async def _process_pdf(job_id: str, pdf_bytes: bytes) -> None:
 async def upload(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
+    voice_id: str | None = Form(default=None),
+    skip_llm_cleaning: bool = Form(False),
 ):
     content_type = file.content_type or ""
     filename = file.filename or "document.pdf"
@@ -418,6 +434,14 @@ async def upload(
     if len(pdf_bytes) < 100:
         raise HTTPException(status_code=400, detail="Uploaded file appears to be empty.")
 
+    if voice_id is None:
+        voice_id = TTS_VOICE_ID
+    if voice_id not in TTS_VOICE_IDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid voice_id '{voice_id}'. Valid options: {TTS_VOICE_IDS}",
+        )
+
     job_id = str(uuid.uuid4())
     stem = Path(filename).stem
 
@@ -426,11 +450,14 @@ async def upload(
         "blob_url": None,
         "filename": f"{stem}.mp3",
         "error": None,
+        "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"),
+        "voice_id": voice_id,
+        "skip_llm_cleaning": skip_llm_cleaning,
     }
     _save_jobs()
 
-    background_tasks.add_task(_process_pdf, job_id, pdf_bytes)
-    logger.info("[%s] Job created for '%s'", job_id, filename)
+    background_tasks.add_task(_process_pdf, job_id, pdf_bytes, voice_id, skip_llm_cleaning)
+    logger.info("[%s] Job created for '%s' (voice=%s, skip_llm=%s)", job_id, filename, voice_id, skip_llm_cleaning)
     return {"job_id": job_id}
 
 
@@ -460,31 +487,40 @@ async def get_status(job_id: str):
     }
 
 
+@app.get("/jobs")
+async def list_jobs():
+    """Return all jobs, newest first."""
+    result = [{"job_id": jid, **job} for jid, job in jobs.items()]
+    result.sort(key=lambda j: j.get("created_at", ""), reverse=True)
+    return result
+
+
 @app.get("/debug/{job_id}")
 async def debug_job(job_id: str):
-    """Diagnostic endpoint — shows extracted text stats and a preview."""
+    """Diagnostic endpoint — shows text stats and preview for raw and cleaned text."""
     job = jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
 
-    text_file = Path(f"{job_id}_text.txt")
-    text_info: dict = {"file_exists": text_file.exists()}
-
-    if text_file.exists():
-        text = text_file.read_text(encoding="utf-8")
-        paragraphs = [p for p in text.split("\n\n") if p.strip()]
-        text_info.update({
-            "char_count": len(text),
+    def _file_stats(path: Path) -> dict:
+        if not path.exists():
+            return {"file_exists": False}
+        content = path.read_text(encoding="utf-8")
+        paragraphs = [p for p in content.split("\n\n") if p.strip()]
+        return {
+            "file_exists": True,
+            "char_count": len(content),
             "paragraph_count": len(paragraphs),
-            "first_500_chars": text[:500],
-            "last_500_chars": text[-500:] if len(text) > 500 else None,
-        })
+            "preview": content[:200],
+        }
 
     return {
         "job_id": job_id,
         "status": job["status"],
-        "char_count_stored": job.get("char_count"),
-        "text": text_info,
+        "voice_id": job.get("voice_id"),
+        "skip_llm_cleaning": job.get("skip_llm_cleaning"),
+        "raw_text": _file_stats(Path(f"{job_id}_text.txt")),
+        "clean_text": _file_stats(Path(f"{job_id}_text_clean.txt")),
         "blob_url": job.get("blob_url"),
         "error": job.get("error"),
     }
@@ -521,4 +557,28 @@ async def download(job_id: str):
         io.BytesIO(audio),
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/download/{job_id}/text")
+async def download_text(job_id: str):
+    """Download cleaned text (falls back to raw) as a plain-text file."""
+    if job_id not in jobs:
+        raise HTTPException(status_code=404, detail="Job not found.")
+
+    clean_file = Path(f"{job_id}_text_clean.txt")
+    raw_file = Path(f"{job_id}_text.txt")
+
+    if clean_file.exists():
+        text_path, label = clean_file, "clean"
+    elif raw_file.exists():
+        text_path, label = raw_file, "raw"
+    else:
+        raise HTTPException(status_code=404, detail="No text file available for this job.")
+
+    stem = Path(jobs[job_id].get("filename", job_id)).stem
+    return StreamingResponse(
+        io.BytesIO(text_path.read_bytes()),
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{stem}_{label}.txt"'},
     )
