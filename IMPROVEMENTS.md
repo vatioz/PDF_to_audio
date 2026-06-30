@@ -8,44 +8,46 @@ _Last updated: 2026-06-30_
 
 | # | Item | Status |
 |---|------|--------|
-| B1 | **Hardcoded `.mp3` in download fallback** — `/download` re-fetch uses `f"{job_id}.mp3"` regardless of `TTS_OUTPUT_FORMAT`; breaks WAV format. Fix: derive ext from format name same as `_poll_tts_job`. | `TODO` |
-| B2 | **LLM empty-string passthrough** — if `_llm_clean_sync` returns `""` (e.g. model returns `None`), empty text is submitted to TTS and fails confusingly. Add guard: `if not text.strip(): raise ValueError(...)` after LLM call. | `TODO` |
-| B3 | **Stale `jobs` state comment** — top-of-file comment documents `"extracting \| synthesizing \| done \| failed"` but omits `"cleaning"`. | `TODO` |
+| B1 | **Hardcoded `.mp3` in download fallback** — `/download` re-fetch uses `f"{job_id}.mp3"` regardless of `TTS_OUTPUT_FORMAT`; breaks WAV format. Fix: derive ext from format name same as `_poll_tts_job`. | `DONE` |
+| B2 | **LLM empty-string passthrough** — if `_llm_clean_sync` returns `""` (e.g. model returns `None`), empty text is submitted to TTS and fails confusingly. Add guard: `if not text.strip(): raise ValueError(...)` after LLM call. | `DONE` |
+| B3 | **Stale `jobs` state comment** — top-of-file comment documents `"extracting \| synthesizing \| done \| failed"` but omits `"cleaning"`. | `DONE` |
 
 ---
 
 ## Robustness
 
-| # | Item | Status |
-|---|------|--------|
-| R1 | **LLM context window — no chunking** — GPT-4o's 128k token limit (~96k words) can be exceeded by 200+ page PDFs, causing an API error. Need to split text on paragraph boundaries into ~60k-token chunks, clean each chunk, then rejoin. Most important robustness gap. | `TODO` |
-| R2 | **`audio_cache` grows indefinitely** — every completed job's audio bytes stay in memory forever. Cap at N most-recent entries (simple LRU dict or `collections.OrderedDict`). | `TODO` |
-| R3 | **Azure Speech text size limit** — Batch Synthesis API has a ~2 MB plain-text limit per input. Very long PDFs hit this with a cryptic failure. Add upfront check with a clear error message before submitting. | `TODO` |
-| R4 | **`jobs.json` and temp files accumulate forever** — `*_text.txt`, `*_text_clean.txt`, and job records for old done/failed jobs are never pruned. Add automatic or manual cleanup. | `TODO` |
+| # | Item | Status | Decisions & Open Questions |
+|---|------|--------|---------------------------|
+| R1 | **LLM chunking** — split text into chunks before sending to LLM for cleaning. | `TODO` | **Model:** gpt-5.4 (128k output / 1M input) — chunking still preferred for focus and accuracy. **Token counting:** `len(text) // 4`, no extra deps, leave generous buffer. **Chunk size:** aim for even distribution — compute `n_chunks = ceil(total_chars / TARGET_SIZE)` then set actual chunk size to `ceil(total_chars / n_chunks)` so all chunks are equal-sized (no tiny tail). **TARGET_SIZE** should be a named constant (e.g. `LLM_CHUNK_TARGET_CHARS = 200_000`) so it's easy to tune. **Split boundary:** split on `"\n\n"` — ⚠️ open question: what if the doc has no `"\n\n"` (e.g. a scanned/reflowed PDF)? Need fallback: if no paragraph breaks found, fall back to splitting on `"\n"`, then on whitespace at nearest word boundary. **Cross-chunk context:** prepend each chunk with a brief system note: `"[Chunk {i} of {n}. Clean this chunk as instructed. Do not add any preamble or commentary.]"` **Rejoin separator:** define a module-level constant `LLM_CHUNK_JOIN = "\n\n"` so it can be changed in one place. |
+| R2 | **`audio_cache` grows indefinitely** | `DONE` | **Decision: remove the cache entirely.** Local tool, latency on re-fetch from blob is acceptable. Simplifies the code. |
+| R3 | **Azure Speech text size limit (100k chars/input item)** — split text into ≤90k-char items in the `inputs` array; `concatenateResult: true` stitches them. No change to polling or download. | `TODO` | No open questions. |
+| R4 | **`jobs.json` and temp file accumulation** — two separate concerns: (a) local file pruning (safe, can be automatic), (b) blob + Azure Speech job deletion (destructive, keep manual). | `ON HOLD` | **Decision:** separation of safe vs. destructive cleanup makes sense. **On hold** because the UX for "preview what will be cleaned before confirming" adds UI/backend complexity. Revisit after F2 and F6 are done. |
 
 ---
 
 ## Code Quality
 
-| # | Item | Status |
-|---|------|--------|
-| Q1 | **OpenAI `api_version` is dated** — using `"2024-02-01"`; current GA is `"2024-10-21"`. Update in `_llm_clean_sync`. | `TODO` |
-| Q2 | **`/debug` only shows raw text** — reads `{job_id}_text.txt` but not `{job_id}_text_clean.txt`. Add cleaned-text section + char-count comparison so LLM cleaning can be verified. | `TODO` |
-| Q3 | **`LLM_CLEANING_ENABLED` is a module-level constant** — cannot toggle per-request or without restarting the server. Consider accepting an `X-Skip-LLM-Cleaning: true` header on `/upload` for debug convenience. | `TODO` |
+| # | Item | Status | Decisions & Open Questions |
+|---|------|--------|---------------------------|
+| Q1 | **OpenAI `api_version` is dated** — update `"2024-02-01"` → `"2024-10-21"` in `_llm_clean_sync`. | `DONE` | No open questions. |
+| Q2 | **`/debug` endpoint improvements** — add cleaned-text stats alongside raw stats for a quick comparison. | `TODO` | **Decision: stats only** (char counts, paragraph counts for raw and clean, first ~200 chars preview of each). No full text inline. Keep it lightweight. |
+| Q3 | **Per-request LLM cleaning toggle** | `TODO` | **Decision: yes to all.** Add `skip_llm_cleaning: bool = Form(False)` to `/upload`. Store in `jobs[job_id]`. Show in UI (checkbox pre-upload, status badge post-upload). |
 
 ---
 
 ## Feature Ideas
 
-| # | Item | Status |
-|---|------|--------|
-| F1 | **Chunked LLM cleaning for large PDFs** — split on paragraph boundaries into ~60k-token segments, clean each, rejoin. Enables full-length books. (Overlaps with R1.) | `TODO` |
-| F2 | **`GET /jobs` endpoint** — returns list of all job IDs with status/filename/timestamp. Useful when browser tab is lost or for a history view. | `TODO` |
-| F3 | **Automatic job + file cleanup** — background task or `/cleanup` endpoint that deletes jobs older than N days, their temp `.txt` files, and the Azure Speech job (Speech API has a DELETE endpoint). | `TODO` |
-| F4 | **Per-upload voice selection** — accept `voice_id` as a form field on `/upload` instead of a global env var. Lets you compare voices without restarting the server. | `TODO` |
-| F5 | **`GET /download/{job_id}/text`** — serve the cleaned text file directly from the browser, so you can inspect exactly what was sent to TTS. | `TODO` |
+| # | Item | Status | Decisions & Open Questions |
+|---|------|--------|---------------------------|
+| F1 | **Chunked LLM cleaning** — see R1, same implementation. | `TODO` | Merged with R1 decisions above. |
+| F2 | **`GET /jobs` endpoint + `created_at` field** — list all jobs with status/filename/timestamp, newest first. | `TODO` | **Decision:** add `"created_at": datetime.utcnow().isoformat()` when job is created in `/upload`. **Migration:** populate existing jobs in `jobs.json` with today's date at a reasonable AM time (e.g. `2026-06-30T09:00:00`) on first load if field is missing. |
+| F3 | **Automatic job + file cleanup** | `ON HOLD` | Blocked on R4 design. See R4 notes. |
+| F4 | **Per-upload voice selection** | `TODO` | **Decision: hardcoded list.** Passed as `voice_id: str = Form(TTS_VOICE_ID)` on `/upload`. **Voice list (default = Ava):** `en-US-Ava:DragonHDLatestNeural`, `en-US-Andrew:DragonHDLatestNeural`, `en-US-Adam:DragonHDLatestNeural`, `en-US-Alloy:DragonHDLatestNeural`, `en-US-Aria:DragonHDLatestNeural`, `en-US-Nova:DragonHDLatestNeural`. Store as a module-level list constant in `main.py` so new entries are a one-liner. |
+| F5 | **`GET /download/{job_id}/text`** — serve cleaned text (or raw if no cleaned version) as plain-text download. | `TODO` | No open questions. |
+| F6 | **Full UI overhaul — tab layout** — "Convert" / "History" / "Debug" tabs. | `TODO` | **Decision: CSS tabs, vanilla JS, no framework.** Dependencies: F2 (history tab), F4 (voice selector), Q2 (debug stats), Q3 (cleaning toggle). Implement F2/F4/Q2/Q3 first, then wire into tabs. |
 
 ---
 
 ## Status Values
-`TODO` · `IN PROGRESS` · `DONE` · `WONT FIX`
+`TODO` · `IN PROGRESS` · `DONE` · `WONT FIX` · `ON HOLD`
+

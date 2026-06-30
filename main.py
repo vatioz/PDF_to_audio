@@ -74,14 +74,11 @@ JOBS_FILE = Path("jobs.json")
 # ── State ─────────────────────────────────────────────────────────────────────
 
 # Persisted to jobs.json:
-#   status   : "extracting" | "synthesizing" | "done" | "failed"
+#   status   : "extracting" | "cleaning" | "synthesizing" | "done" | "failed"
 #   blob_url : str | null   — Azure Blob URL of the final audio file
 #   filename : str          — suggested download filename
 #   error    : str | null
 jobs: dict[str, dict] = {}
-
-# Runtime-only (cleared on server restart, re-fetched from blob on demand):
-audio_cache: dict[str, bytes] = {}
 
 
 def _load_jobs() -> None:
@@ -264,7 +261,7 @@ async def _poll_tts_job(job_id: str) -> dict:
         ext = "mp3" if "mp3" in TTS_OUTPUT_FORMAT.lower() else "wav"
         blob_name = f"{job_id}.{ext}"
 
-        # Upload to blob (non-fatal — audio is still served from memory)
+        # Upload to blob
         blob_url: str | None = None
         try:
             blob_url = await run_in_threadpool(
@@ -272,9 +269,8 @@ async def _poll_tts_job(job_id: str) -> dict:
             )
             logger.info("[%s] Uploaded to blob: %s", job_id, blob_name)
         except Exception as e:
-            logger.warning("[%s] Blob upload failed (audio still available in-memory): %s", job_id, e)
+            logger.warning("[%s] Blob upload failed: %s", job_id, e)
 
-        audio_cache[job_id] = audio_bytes
         job["status"] = "done"
         job["blob_url"] = blob_url
         # Keep the original PDF-derived filename; only update the extension
@@ -318,7 +314,7 @@ def _llm_clean_sync(text: str) -> str:
     client = AzureOpenAI(
         azure_endpoint=AZURE_OPENAI_ENDPOINT,
         api_key=AZURE_OPENAI_KEY,
-        api_version="2024-02-01",
+        api_version="2024-10-21",
     )
     response = client.chat.completions.create(
         model=AZURE_OPENAI_DEPLOYMENT,
@@ -329,6 +325,8 @@ def _llm_clean_sync(text: str) -> str:
         temperature=0.1,   # low temp — faithful cleanup, not creative rewriting
     )
     result = response.choices[0].message.content or ""
+    if not result.strip():
+        raise ValueError("LLM cleaning returned empty text — aborting to avoid submitting blank audio.")
     logger.info(
         "LLM cleaning: %d chars in → %d chars out (tokens: %s)",
         len(text), len(result), response.usage,
@@ -502,23 +500,19 @@ async def download(job_id: str):
             status_code=400, detail=f"Audio not ready (status: {job['status']})."
         )
 
-    # Try in-memory cache first (populated when job finishes)
-    audio = audio_cache.get(job_id)
-
-    # Fall back to blob storage (e.g. after a server restart)
-    if audio is None:
-        if not job.get("blob_url"):
-            raise HTTPException(status_code=500, detail="Audio unavailable — no blob URL stored.")
-        blob_name = f"{job_id}.mp3"
-        try:
-            audio = await run_in_threadpool(
-                _blob_download, STORAGE_CONN_STR, STORAGE_CONTAINER, blob_name
-            )
-            audio_cache[job_id] = audio
-        except Exception as exc:
-            raise HTTPException(
-                status_code=500, detail=f"Failed to retrieve audio from blob storage: {exc}"
-            )
+    # Always fetch from blob storage (no in-memory cache — R2)
+    if not job.get("blob_url"):
+        raise HTTPException(status_code=500, detail="Audio unavailable — no blob URL stored.")
+    ext = "mp3" if "mp3" in TTS_OUTPUT_FORMAT.lower() else "wav"
+    blob_name = f"{job_id}.{ext}"
+    try:
+        audio = await run_in_threadpool(
+            _blob_download, STORAGE_CONN_STR, STORAGE_CONTAINER, blob_name
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to retrieve audio from blob storage: {exc}"
+        )
 
     filename = job.get("filename", f"{job_id}.mp3")
     media_type = "audio/mpeg" if filename.endswith(".mp3") else "audio/wav"
