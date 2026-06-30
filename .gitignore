@@ -1,0 +1,9 @@
+.env
+jobs.json
+*_text.txt
+*_text_clean.txt
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/

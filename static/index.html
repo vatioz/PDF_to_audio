@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PDF to Audio</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f5f5f5;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #222;
+    }
+
+    .card {
+      background: #fff;
+      border-radius: 12px;
+      box-shadow: 0 4px 24px rgba(0,0,0,0.10);
+      padding: 40px 48px;
+      width: 480px;
+      max-width: 95vw;
+    }
+
+    h1 {
+      font-size: 1.5rem;
+      font-weight: 700;
+      margin-bottom: 8px;
+      color: #111;
+    }
+    .subtitle {
+      font-size: 0.875rem;
+      color: #666;
+      margin-bottom: 32px;
+    }
+
+    /* ── Upload section ── */
+    .upload-area {
+      border: 2px dashed #d0d0d0;
+      border-radius: 8px;
+      padding: 32px 24px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      user-select: none;
+    }
+    .upload-area:hover,
+    .upload-area.dragover {
+      border-color: #4a7eda;
+      background: #f0f5ff;
+    }
+    .upload-area .icon {
+      font-size: 2.5rem;
+      margin-bottom: 12px;
+    }
+    .upload-area p {
+      font-size: 0.9rem;
+      color: #555;
+    }
+    .upload-area .file-chosen {
+      font-size: 0.85rem;
+      color: #4a7eda;
+      font-weight: 600;
+      margin-top: 8px;
+      word-break: break-all;
+    }
+
+    /* ── Buttons ── */
+    .btn {
+      display: inline-block;
+      margin-top: 20px;
+      padding: 11px 24px;
+      border-radius: 7px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+      transition: opacity 0.15s;
+      text-decoration: none;
+    }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary { background: #4a7eda; color: #fff; width: 100%; text-align: center; }
+    .btn-primary:hover:not(:disabled) { background: #3a6bcb; }
+    .btn-success { background: #2ecc71; color: #fff; width: 100%; text-align: center; }
+    .btn-success:hover { background: #27b960; }
+    .btn-ghost {
+      background: transparent;
+      color: #666;
+      width: 100%;
+      text-align: center;
+      margin-top: 10px;
+      border: 1px solid #ddd;
+    }
+    .btn-ghost:hover { background: #f5f5f5; }
+
+    /* ── Status section ── */
+    .status-box {
+      text-align: center;
+      padding: 16px 0;
+    }
+    .spinner {
+      width: 44px;
+      height: 44px;
+      border: 4px solid #e8e8e8;
+      border-top-color: #4a7eda;
+      border-radius: 50%;
+      animation: spin 0.85s linear infinite;
+      margin: 0 auto 20px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .status-label {
+      font-size: 1rem;
+      font-weight: 600;
+      color: #222;
+      margin-bottom: 6px;
+    }
+    .status-detail {
+      font-size: 0.8rem;
+      color: #888;
+      min-height: 18px;
+    }
+
+    /* ── Done section ── */
+    .done-box {
+      text-align: center;
+      padding: 8px 0;
+    }
+    .check-icon {
+      font-size: 3rem;
+      margin-bottom: 12px;
+    }
+    .done-box p {
+      font-size: 0.95rem;
+      color: #555;
+      margin-bottom: 4px;
+    }
+
+    /* ── Error section ── */
+    .error-box {
+      text-align: center;
+      padding: 8px 0;
+    }
+    .error-icon { font-size: 2.5rem; margin-bottom: 12px; }
+    .error-msg {
+      font-size: 0.85rem;
+      color: #c0392b;
+      background: #fdf3f2;
+      border-radius: 6px;
+      padding: 10px 14px;
+      word-break: break-word;
+      margin-bottom: 4px;
+      text-align: left;
+    }
+
+    /* Hidden utility */
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+<div class="card">
+  <h1>PDF → Audio</h1>
+  <p class="subtitle">Upload a PDF to convert it to an MP3 audiobook via Azure AI.</p>
+
+  <!-- ── Upload section ── -->
+  <div id="section-upload">
+    <div class="upload-area" id="upload-area">
+      <div class="icon">📄</div>
+      <p>Click to select a PDF, or drag &amp; drop here</p>
+      <p class="file-chosen hidden" id="file-chosen-name"></p>
+      <input type="file" id="file-input" accept=".pdf" style="display:none">
+    </div>
+    <button class="btn btn-primary" id="convert-btn" disabled>Convert to Audio</button>
+  </div>
+
+  <!-- ── Status section ── -->
+  <div id="section-status" class="hidden">
+    <div class="status-box">
+      <div class="spinner"></div>
+      <p class="status-label" id="status-label">Processing…</p>
+      <p class="status-detail" id="status-detail"></p>
+    </div>
+    <button class="btn btn-ghost" id="cancel-btn">Start a new conversion</button>
+  </div>
+
+  <!-- ── Done section ── -->
+  <div id="section-done" class="hidden">
+    <div class="done-box">
+      <div class="check-icon">✅</div>
+      <p>Your audio is ready.</p>
+      <p class="status-detail" id="done-filename"></p>
+      <a class="btn btn-success" id="download-link" href="#">⬇ Download Audio</a>
+    </div>
+    <button class="btn btn-ghost" id="new-btn">Convert another PDF</button>
+  </div>
+
+  <!-- ── Error section ── -->
+  <div id="section-error" class="hidden">
+    <div class="error-box">
+      <div class="error-icon">⚠️</div>
+      <p class="error-msg" id="error-message">Something went wrong.</p>
+      <button class="btn btn-ghost" id="retry-btn">Try Again</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const POLL_MS = 5000;
+  const LS_KEY = 'pdf_audio_job_id';
+
+  let pollTimer = null;
+  let currentJobId = null;
+  let selectedFile = null;
+
+  // ── Helpers ──────────────────────────────────────────────────────────────
+
+  function show(sectionName) {
+    ['upload', 'status', 'done', 'error'].forEach(s => {
+      document.getElementById(`section-${s}`).classList.toggle('hidden', s !== sectionName);
+    });
+  }
+
+  function setStatusText(label, detail = '') {
+    document.getElementById('status-label').textContent = label;
+    document.getElementById('status-detail').textContent = detail;
+  }
+
+  function stopPolling() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+
+  function startPolling(jobId) {
+    stopPolling();
+    pollTimer = setInterval(() => pollStatus(jobId), POLL_MS);
+    pollStatus(jobId); // immediate first check
+  }
+
+  function reset() {
+    stopPolling();
+    currentJobId = null;
+    selectedFile = null;
+    localStorage.removeItem(LS_KEY);
+    document.getElementById('file-input').value = '';
+    document.getElementById('file-chosen-name').textContent = '';
+    document.getElementById('file-chosen-name').classList.add('hidden');
+    document.getElementById('convert-btn').disabled = true;
+    show('upload');
+  }
+
+  // ── Upload area ───────────────────────────────────────────────────────────
+
+  const uploadArea = document.getElementById('upload-area');
+  const fileInput = document.getElementById('file-input');
+  const fileChosenName = document.getElementById('file-chosen-name');
+  const convertBtn = document.getElementById('convert-btn');
+
+  uploadArea.addEventListener('click', () => fileInput.click());
+
+  uploadArea.addEventListener('dragover', e => {
+    e.preventDefault();
+    uploadArea.classList.add('dragover');
+  });
+  uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('dragover'));
+  uploadArea.addEventListener('drop', e => {
+    e.preventDefault();
+    uploadArea.classList.remove('dragover');
+    const file = e.dataTransfer.files[0];
+    if (file) handleFileChosen(file);
+  });
+
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files[0]) handleFileChosen(fileInput.files[0]);
+  });
+
+  function handleFileChosen(file) {
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      alert('Please select a PDF file.');
+      return;
+    }
+    selectedFile = file;
+    fileChosenName.textContent = file.name;
+    fileChosenName.classList.remove('hidden');
+    convertBtn.disabled = false;
+  }
+
+  convertBtn.addEventListener('click', async () => {
+    if (!selectedFile) return;
+    await uploadPDF(selectedFile);
+  });
+
+  // ── Upload & job start ────────────────────────────────────────────────────
+
+  async function uploadPDF(file) {
+    show('status');
+    setStatusText('Extracting text from PDF…', 'Connecting to Azure Document Intelligence');
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+      const resp = await fetch('/upload', { method: 'POST', body: formData });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || 'Upload failed');
+
+      currentJobId = data.job_id;
+      localStorage.setItem(LS_KEY, currentJobId);
+      setStatusText('Extracting text from PDF…', 'Document Intelligence is reading the document');
+      startPolling(currentJobId);
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  // ── Status polling ────────────────────────────────────────────────────────
+
+  async function pollStatus(jobId) {
+    try {
+      const resp = await fetch(`/status/${jobId}`);
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || 'Status check failed');
+      handleStatusData(data);
+    } catch (err) {
+      // Transient error — keep polling, just update the detail line
+      document.getElementById('status-detail').textContent = `Retrying… (${err.message})`;
+    }
+  }
+
+  function handleStatusData({ status, filename, error }) {
+    if (status === 'done') {
+      stopPolling();
+      localStorage.removeItem(LS_KEY);
+      showDone(currentJobId, filename);
+    } else if (status === 'failed') {
+      stopPolling();
+      localStorage.removeItem(LS_KEY);
+      showError(error || 'Conversion failed for an unknown reason.');
+    } else if (status === 'synthesizing') {
+      setStatusText(
+        'Synthesizing audio…',
+        'Azure Speech Service is generating your MP3 — this usually takes 1–3 minutes'
+      );
+    } else if (status === 'cleaning') {
+      setStatusText(
+        'Cleaning text with AI…',
+        'Removing headers, footers, and formatting artifacts'
+      );
+    } else if (status === 'extracting') {
+      setStatusText('Extracting text from PDF…', 'Document Intelligence is reading the document');
+    }
+  }
+
+  // ── Done ──────────────────────────────────────────────────────────────────
+
+  function showDone(jobId, filename) {
+    show('done');
+    const link = document.getElementById('download-link');
+    link.href = `/download/${jobId}`;
+    link.setAttribute('download', filename || 'audio.mp3');
+    document.getElementById('done-filename').textContent = filename || '';
+  }
+
+  // ── Error ─────────────────────────────────────────────────────────────────
+
+  function showError(msg) {
+    show('error');
+    document.getElementById('error-message').textContent = msg;
+  }
+
+  // ── Button wiring ─────────────────────────────────────────────────────────
+
+  document.getElementById('cancel-btn').addEventListener('click', reset);
+  document.getElementById('new-btn').addEventListener('click', reset);
+  document.getElementById('retry-btn').addEventListener('click', reset);
+
+  // ── On load: resume pending job ───────────────────────────────────────────
+
+  window.addEventListener('DOMContentLoaded', () => {
+    const savedId = localStorage.getItem(LS_KEY);
+    if (savedId) {
+      currentJobId = savedId;
+      show('status');
+      setStatusText('Resuming…', `Job ${savedId.slice(0, 8)}…`);
+      startPolling(savedId);
+    } else {
+      show('upload');
+    }
+  });
+</script>
+</body>
+</html>
