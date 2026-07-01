@@ -44,7 +44,7 @@ _Last updated: 2026-06-30_
 | F3 | **Automatic job + file cleanup** | `ON HOLD` | Blocked on R4 design. See R4 notes. |
 | F4 | **Per-upload voice selection** | `DONE` | **Decision: hardcoded list.** Passed as `voice_id: str = Form(TTS_VOICE_ID)` on `/upload`. **Voice list (default = Ava):** `en-US-Ava:DragonHDLatestNeural`, `en-US-Andrew:DragonHDLatestNeural`, `en-US-Adam:DragonHDLatestNeural`, `en-US-Alloy:DragonHDLatestNeural`, `en-US-Aria:DragonHDLatestNeural`, `en-US-Nova:DragonHDLatestNeural`. Store as a module-level list constant in `main.py` so new entries are a one-liner. |
 | F5 | **`GET /download/{job_id}/text`** — serve cleaned text (or raw if no cleaned version) as plain-text download. | `DONE` | No open questions. |
-| F6 | **Full UI overhaul — tab layout** — "Convert" / "History" / "Debug" tabs. | `TODO` | **Decision: CSS tabs, vanilla JS, no framework.** Dependencies: F2 (history tab), F4 (voice selector), Q2 (debug stats), Q3 (cleaning toggle). Implement F2/F4/Q2/Q3 first, then wire into tabs. |
+| F6 | **Full UI overhaul — tab layout** — "Convert" / "History" / "Debug" tabs. | `DONE` | **Decision: CSS tabs, vanilla JS, no framework.** Dependencies: F2 (history tab), F4 (voice selector), Q2 (debug stats), Q3 (cleaning toggle). Implement F2/F4/Q2/Q3 first, then wire into tabs. |
 
 ---
 
