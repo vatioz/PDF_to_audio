@@ -339,6 +339,7 @@ def _llm_clean_sync(text: str) -> str:
     result = response.choices[0].message.content or ""
     if not result.strip():
         raise ValueError("LLM cleaning returned empty text — aborting to avoid submitting blank audio.")
+    result = result.strip()
     logger.info(
         "LLM cleaning: %d chars in → %d chars out (tokens: %s)",
         len(text), len(result), response.usage,
