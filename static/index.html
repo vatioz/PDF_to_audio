@@ -122,15 +122,23 @@
     .history-count { font-size: 0.8rem; color: #999; }
     .job-list { display: flex; flex-direction: column; gap: 8px; }
     .job-row {
-      display: flex; align-items: center; gap: 10px;
+      display: flex; flex-direction: column; gap: 5px;
       padding: 9px 12px; border: 1px solid #ebebeb; border-radius: 8px;
-      font-size: 0.82rem; background: #fafafa; cursor: default;
+      font-size: 0.82rem; background: #fafafa;
     }
     .job-row:hover { background: #f3f7ff; border-color: #c5d8f7; }
+    .job-row-top    { display: flex; align-items: center; gap: 8px; }
+    .job-row-bottom { display: flex; align-items: center; gap: 8px; }
     .job-name {
       flex: 1; min-width: 0; font-weight: 600; color: #222;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
+    .job-actions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+    .job-id {
+      font-family: monospace; font-size: 0.7rem; color: #bbb;
+      cursor: pointer; user-select: all; white-space: nowrap;
+    }
+    .job-id:hover { color: #777; text-decoration: underline dotted; }
     .job-meta { color: #999; white-space: nowrap; font-size: 0.77rem; }
     .badge {
       font-size: 0.68rem; font-weight: 700; padding: 2px 7px;
@@ -139,9 +147,15 @@
     .badge-done    { background: #d4f5e2; color: #1a7a42; }
     .badge-failed  { background: #fde8e6; color: #c0392b; }
     .badge-working { background: #fef5d9; color: #9a6700; }
+    .badge-skip    { background: #f0e8ff; color: #6a3d9a; font-size: 0.62rem; padding: 1px 5px; }
     .history-empty { text-align: center; color: #bbb; font-size: 0.875rem; padding: 32px 0; }
     .job-dl { font-size: 0.77rem; color: #4a7eda; font-weight: 600; text-decoration: none; white-space: nowrap; }
     .job-dl:hover { text-decoration: underline; }
+    .job-debug-btn {
+      background: none; border: none; cursor: pointer;
+      font-size: 0.8rem; padding: 1px 5px; border-radius: 4px; color: #aaa; line-height: 1.4;
+    }
+    .job-debug-btn:hover { background: #e8e8e8; color: #444; }
 
     /* ── Debug tab ── */
     .debug-search { display: flex; gap: 8px; margin-bottom: 18px; }
@@ -465,17 +479,30 @@
         const [cls, label] = BADGE[job.status] || ['working', job.status];
         const voice   = job.voice_id ? job.voice_id.replace(/^en-US-/, '').replace(/:.*$/, '') : '—';
         const created = (job.created_at || '').replace('T', ' ');
-        const dl      = job.status === 'done'
-          ? `<a class="job-dl" href="/download/${job.job_id}" download="${escHtml(job.filename||'')}">⬇ Audio</a>`
+        const dlAudio = job.status === 'done'
+          ? `<a class="job-dl" href="/download/${job.job_id}" download="${escHtml(job.filename||'')}">&#8659; Audio</a>`
           : '';
+        const dlBlob = job.blob_url
+          ? `<a class="job-dl" href="${escHtml(job.blob_url)}" target="_blank" rel="noopener">&#128279; Blob</a>`
+          : '';
+        const skipBadge = job.skip_llm_cleaning
+          ? `<span class="badge badge-skip">Skip AI</span>` : '';
         const row = document.createElement('div');
         row.className = 'job-row';
         row.innerHTML =
-          `<span class="badge badge-${cls}">${label}</span>` +
-          `<span class="job-name" title="${escHtml(job.filename||job.job_id)}">${escHtml(job.filename || job.job_id.slice(0,8)+'…')}</span>` +
-          `<span class="job-meta">${escHtml(voice)}</span>` +
-          `<span class="job-meta">${escHtml(created)}</span>` +
-          dl;
+          `<div class="job-row-top">` +
+            `<span class="badge badge-${cls}">${label}</span>` +
+            `<span class="job-name" title="${escHtml(job.filename||job.job_id)}">${escHtml(job.filename || job.job_id.slice(0,8)+'…')}</span>` +
+            `<span class="job-actions">${dlAudio}${dlBlob}` +
+              `<button class="job-debug-btn" data-jobid="${job.job_id}" title="Open in Debug tab">&#128269;</button>` +
+            `</span>` +
+          `</div>` +
+          `<div class="job-row-bottom">` +
+            `<span class="job-id" title="Click to copy">${job.job_id}</span>` +
+            `<span class="job-meta">${escHtml(voice)}</span>` +
+            `<span class="job-meta">${escHtml(created)}</span>` +
+            skipBadge +
+          `</div>`;
         list.appendChild(row);
       }
     } catch (err) {
@@ -484,6 +511,22 @@
   }
 
   document.getElementById('history-refresh-btn').addEventListener('click', loadHistory);
+
+  document.getElementById('history-list').addEventListener('click', e => {
+    const btn = e.target.closest('.job-debug-btn');
+    if (btn) {
+      document.getElementById('debug-job-id').value = btn.dataset.jobid;
+      switchTab('debug');
+      loadDebug();
+      return;
+    }
+    if (e.target.classList.contains('job-id')) {
+      const text = e.target.textContent;
+      navigator.clipboard.writeText(text).catch(() => {});
+      e.target.textContent = 'copied!';
+      setTimeout(() => { e.target.textContent = text; }, 1200);
+    }
+  });
 
   // ── Debug tab ─────────────────────────────────────────────────────────────
 
