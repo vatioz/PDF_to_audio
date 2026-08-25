@@ -13,6 +13,7 @@ import os
 import uuid
 import zipfile
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -22,7 +23,7 @@ from azure.core.credentials import AzureKeyCredential
 from azure.storage.blob import BlobServiceClient
 from dotenv import load_dotenv
 from openai import AzureOpenAI
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -270,7 +271,7 @@ async def _poll_tts_job(job_id: str) -> dict:
             logger.info("[%s] Extracted %s (%d bytes)", job_id, audio_names[0], len(audio_bytes))
 
         # Determine output extension from format name
-        ext = "mp3" if "mp3" in TTS_OUTPUT_FORMAT.lower() else "wav"
+        ext = _audio_extension()
         blob_name = f"{job_id}.{ext}"
 
         # Upload to blob
@@ -285,6 +286,7 @@ async def _poll_tts_job(job_id: str) -> dict:
 
         job["status"] = "done"
         job["blob_url"] = blob_url
+        job["audio_size"] = len(audio_bytes)
         # Keep the original PDF-derived filename; only update the extension
         original_stem = Path(job["filename"]).stem
         job["filename"] = f"{original_stem}.{ext}"
@@ -357,10 +359,130 @@ def _blob_upload(conn_str: str, container: str, blob_name: str, data: bytes) -> 
     return client.url
 
 
-def _blob_download(conn_str: str, container: str, blob_name: str) -> bytes:
+def _blob_download(
+    conn_str: str,
+    container: str,
+    blob_name: str,
+    *,
+    offset: int | None = None,
+    length: int | None = None,
+) -> bytes:
     svc = BlobServiceClient.from_connection_string(conn_str)
     client = svc.get_blob_client(container, blob_name)
-    return client.download_blob().readall()
+    if offset is None and length is None:
+        return client.download_blob().readall()
+    return client.download_blob(offset=offset, length=length).readall()
+
+
+def _blob_size(conn_str: str, container: str, blob_name: str) -> int:
+    svc = BlobServiceClient.from_connection_string(conn_str)
+    client = svc.get_blob_client(container, blob_name)
+    return client.get_blob_properties().size
+
+
+def _audio_extension() -> str:
+    return "mp3" if "mp3" in TTS_OUTPUT_FORMAT.lower() else "wav"
+
+
+def _audio_media_type(extension: str) -> str:
+    return "audio/mpeg" if extension == "mp3" else "audio/wav"
+
+
+@dataclass(frozen=True)
+class _AudioArtifact:
+    extension: str
+    blob_name: str
+
+
+def _audio_artifact_details(job_id: str, job: dict) -> _AudioArtifact:
+    filename = job.get("filename", "")
+    suffix = Path(filename).suffix.lower() if isinstance(filename, str) else ""
+    extension = suffix[1:] if suffix in {".mp3", ".wav"} else _audio_extension()
+    return _AudioArtifact(extension, f"{job_id}.{extension}")
+
+
+def _require_completed_audio_job(job_id: str) -> dict:
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if job["status"] != "done":
+        raise HTTPException(
+            status_code=400, detail=f"Audio not ready (status: {job['status']})."
+        )
+    if not job.get("blob_url"):
+        raise HTTPException(status_code=500, detail="Audio unavailable — no blob URL stored.")
+
+    return job
+
+
+async def _download_audio(
+    blob_name: str,
+    *,
+    offset: int | None = None,
+    length: int | None = None,
+) -> bytes:
+    try:
+        if offset is None and length is None:
+            return await run_in_threadpool(
+                _blob_download, STORAGE_CONN_STR, STORAGE_CONTAINER, blob_name
+            )
+        return await run_in_threadpool(
+            _blob_download,
+            STORAGE_CONN_STR,
+            STORAGE_CONTAINER,
+            blob_name,
+            offset=offset,
+            length=length,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to retrieve audio from blob storage: {exc}"
+        )
+
+
+async def _get_audio_size(blob_name: str) -> int:
+    try:
+        return await run_in_threadpool(
+            _blob_size, STORAGE_CONN_STR, STORAGE_CONTAINER, blob_name
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to retrieve audio metadata from blob storage: {exc}",
+        )
+
+
+def _parse_byte_range(range_header: str | None, total: int) -> tuple[int, int] | None:
+    if not range_header:
+        return None
+    if total <= 0:
+        raise ValueError("No bytes are available.")
+
+    unit, separator, value = range_header.partition("=")
+    if separator != "=" or unit.strip().lower() != "bytes" or "," in value:
+        raise ValueError("Only one byte range is supported.")
+
+    start_text, separator, end_text = value.strip().partition("-")
+    if separator != "-":
+        raise ValueError("Invalid byte range.")
+
+    try:
+        if not start_text:
+            suffix_length = int(end_text)
+            if suffix_length <= 0:
+                raise ValueError("Invalid byte range.")
+            start = max(total - suffix_length, 0)
+            end = total - 1
+        else:
+            start = int(start_text)
+            end = int(end_text) if end_text else total - 1
+            if start < 0 or start >= total or end < start:
+                raise ValueError("Invalid byte range.")
+            end = min(end, total - 1)
+    except ValueError as exc:
+        raise ValueError("Invalid byte range.") from exc
+
+    return start, end
 
 
 # ── Background processing task ────────────────────────────────────────────────
@@ -484,6 +606,7 @@ async def get_status(job_id: str):
     return {
         "status": job["status"],
         "filename": job.get("filename"),
+        "voice_id": job.get("voice_id"),
         "error": job.get("error"),
     }
 
@@ -491,7 +614,13 @@ async def get_status(job_id: str):
 @app.get("/jobs")
 async def list_jobs():
     """Return all jobs, newest first."""
-    result = [{"job_id": jid, **job} for jid, job in jobs.items()]
+    result = [
+        {
+            "job_id": jid,
+            **{key: value for key, value in job.items() if key != "blob_url"},
+        }
+        for jid, job in jobs.items()
+    ]
     result.sort(key=lambda j: j.get("created_at", ""), reverse=True)
     return result
 
@@ -522,42 +651,93 @@ async def debug_job(job_id: str):
         "skip_llm_cleaning": job.get("skip_llm_cleaning"),
         "raw_text": _file_stats(Path(f"{job_id}_text.txt")),
         "clean_text": _file_stats(Path(f"{job_id}_text_clean.txt")),
-        "blob_url": job.get("blob_url"),
         "error": job.get("error"),
     }
 
 
 @app.get("/download/{job_id}")
 async def download(job_id: str):
-    job = jobs.get(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found.")
-    if job["status"] != "done":
-        raise HTTPException(
-            status_code=400, detail=f"Audio not ready (status: {job['status']})."
-        )
-
-    # Always fetch from blob storage (no in-memory cache — R2)
-    if not job.get("blob_url"):
-        raise HTTPException(status_code=500, detail="Audio unavailable — no blob URL stored.")
-    ext = "mp3" if "mp3" in TTS_OUTPUT_FORMAT.lower() else "wav"
-    blob_name = f"{job_id}.{ext}"
-    try:
-        audio = await run_in_threadpool(
-            _blob_download, STORAGE_CONN_STR, STORAGE_CONTAINER, blob_name
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500, detail=f"Failed to retrieve audio from blob storage: {exc}"
-        )
+    job = _require_completed_audio_job(job_id)
+    artifact = _audio_artifact_details(job_id, job)
+    audio = await _download_audio(artifact.blob_name)
 
     filename = job.get("filename", f"{job_id}.mp3")
-    media_type = "audio/mpeg" if filename.endswith(".mp3") else "audio/wav"
+    media_type = _audio_media_type(artifact.extension)
 
     return StreamingResponse(
         io.BytesIO(audio),
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/stream/{job_id}")
+async def stream_audio(
+    job_id: str,
+    range_header: str | None = Header(default=None, alias="Range"),
+):
+    job = _require_completed_audio_job(job_id)
+    artifact = _audio_artifact_details(job_id, job)
+    extension = artifact.extension
+    blob_name = artifact.blob_name
+    stored_size = job.get("audio_size")
+    total = stored_size if isinstance(stored_size, int) and stored_size >= 0 else None
+    audio: bytes | None = None
+    if total is None and range_header:
+        total = await _get_audio_size(blob_name)
+    if total is None:
+        audio = await _download_audio(blob_name)
+        total = len(audio)
+    filename = job.get("filename", f"{job_id}.{extension}")
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Disposition": f'inline; filename="{filename}"',
+    }
+
+    try:
+        byte_range = _parse_byte_range(range_header, total)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=416,
+            detail="Requested byte range is not satisfiable.",
+            headers={"Content-Range": f"bytes */{total}"},
+        ) from exc
+
+    status_code = 200
+    if byte_range is None:
+        if audio is None:
+            audio = await _download_audio(blob_name)
+        payload = audio
+        headers["Content-Length"] = str(len(payload))
+    else:
+        start, end = byte_range
+        if audio is None:
+            audio = await _download_audio(
+                blob_name, offset=start, length=end - start + 1
+            )
+            expected_length = end - start + 1
+            if len(audio) == total and expected_length != total:
+                payload = audio[start:end + 1]
+            elif len(audio) == expected_length:
+                payload = audio
+            else:
+                raise HTTPException(
+                    status_code=500,
+                    detail="Audio range returned an unexpected number of bytes.",
+                )
+        else:
+            payload = audio[start:end + 1]
+        status_code = 206
+        headers.update({
+            "Content-Length": str(len(payload)),
+            "Content-Range": f"bytes {start}-{end}/{total}",
+        })
+
+    return StreamingResponse(
+        io.BytesIO(payload),
+        status_code=status_code,
+        media_type=_audio_media_type(extension),
+        headers=headers,
     )
 
 
