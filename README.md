@@ -41,7 +41,7 @@ graph TD
 
 The application mounts a clean, modern single-page dashboard featuring three dedicated CSS-driven utility tabs:
 
-* **Convert:** Drag-and-drop file upload area, voice selection menu exposing all 6 Dragon HD narrators, and toggle options to skip the LLM cleaning stage completely for fast-track processing.
+* **Convert:** Drag-and-drop file upload area, voice selection menu exposing all 6 Dragon HD narrators, toggle options to skip the LLM cleaning stage completely for fast-track processing, and a native current player with an explicit download action for the latest completed conversion.
 * **History:** Dynamic log of past operations complete with filename stamps, status indicators, original creation dates, quick-access audio download buttons, direct Azure Blob URLs, and a clip button to copy internal Job IDs to clipboard instantly.
 * **Debug:** Detailed side-by-side diagnostic interface displaying counts, character metrics, and 200-character snippet comparisons between Raw OCR transcripts and clean LLM results.
 
@@ -66,7 +66,7 @@ PDF_to_audio/
 ├── jobs.json                # (Generated) Local metadata persistence cache
 ├── static/                  # Single-page client dashboard frontend
 │   └── index.html           # Document layout, styles, and controller actions
-└── tests/                   # 91 unit and mock integration test suites
+└── tests/                   # 101 unit and mock integration test suites
     ├── conftest.py          # Shared fixtures (env, client, mocks)
     ├── test_api_*.py        # Endpoints validation, download streaming, and list jobs
     ├── test_di_extract.py   # OCR structure mapping and role filtration tests
@@ -131,7 +131,7 @@ Open up your browser to **`http://localhost:8000`** to access the web editor.
 
 ## 🧪 Running the Test Suite
 
-The pipeline holds a high-coverage suite containing **91 unit and mock-integration tests** targeting error boundaries, pipeline safety, background runner status updates, and raw paragraph extraction filters.
+The pipeline holds a high-coverage suite containing **101 unit and mock-integration tests** targeting error boundaries, pipeline safety, background runner status updates, raw paragraph extraction filters, and private audio playback.
 
 To run tests with automated async resolution:
 

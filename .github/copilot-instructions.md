@@ -5,9 +5,9 @@
 - This is a Python 3.10–3.14 FastAPI application. The backend and pipeline orchestration live in `main.py`; the browser UI is the single self-contained `static/index.html`.
 - The conversion flow is asynchronous from the HTTP client's perspective: `POST /upload` creates a UUID job, persists it to `jobs.json`, and schedules `_process_pdf` as a FastAPI background task. The worker runs Azure Document Intelligence extraction, optional Azure OpenAI cleanup, and Azure Speech Batch Synthesis in sequence.
 - Azure Document Intelligence uses `prebuilt-read`. Paragraphs with roles `pageNumber`, `pageHeader`, and `pageFooter` are excluded; if no usable paragraphs exist, extraction falls back to page lines. Raw and cleaned text are written as `<job_id>_text.txt` and `<job_id>_text_clean.txt` in the current working directory for diagnostics and text downloads.
-- Speech synthesis is submitted and polled through the asynchronous Batch Synthesis REST API. A successful result is read from the returned ZIP, the first sorted `.mp3`/`.wav` entry is uploaded to Azure Blob Storage, and the final audio is fetched from Blob Storage on download.
+- Speech synthesis is submitted and polled through the asynchronous Batch Synthesis REST API. A successful result is read from the returned ZIP, the first sorted `.mp3`/`.wav` entry is uploaded to Azure Blob Storage, and the final audio is fetched from Blob Storage through the private download and inline playback endpoints.
 - Job metadata is an in-memory `jobs` dictionary persisted to `jobs.json`. Valid states are `extracting`, `cleaning`, `synthesizing`, `done`, and `failed`. On startup, `extracting` and `cleaning` jobs are marked failed because they cannot be resumed safely; older records missing `created_at` are migrated.
-- The UI is framework-free vanilla HTML/CSS/JavaScript. It has Convert, History, and Debug tabs, polls `/status/{job_id}` every five seconds, stores the active job ID in `localStorage` for reload recovery, and uses `/jobs`, `/debug/{job_id}`, and the download endpoints for history and diagnostics.
+- The UI is framework-free vanilla HTML/CSS/JavaScript. It has Convert, History, and Debug tabs, polls `/status/{job_id}` every five seconds, stores the active or completed current job ID in `localStorage` for reload recovery, and uses `/jobs`, `/debug/{job_id}`, `/stream/{job_id}`, and the download endpoints for history, playback, and diagnostics.
 
 ## Setup and commands
 
@@ -56,7 +56,7 @@ pytest tests/test_api_upload.py::TestJobCreation::test_job_stored_with_extractin
 ## Frontend conventions
 
 - Keep the frontend dependency-free and within `static/index.html`; use the existing tab/panel structure and `fetch` calls rather than introducing a framework or bundler.
-- Keep the five-second status polling and `localStorage` resume behavior coherent with backend job states. Reset/terminal states must stop polling and clear the saved job ID.
+- Keep the five-second status polling and `localStorage` resume behavior coherent with backend job states. Reset and failed terminal states must stop polling and clear the saved job ID; completed current jobs retain it until reset or replacement.
 - Dynamic values inserted into HTML templates must pass through `escHtml`; prefer `textContent` for plain text.
 - Keep the voice selector synchronized with `TTS_VOICE_IDS` in `main.py`, and preserve the `skip_llm_cleaning` form field and history/debug indicators when changing upload UI.
 

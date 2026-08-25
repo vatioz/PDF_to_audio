@@ -47,11 +47,87 @@ class TestDownloadAudio:
         with patch("main._blob_download", return_value=_AUDIO):
             resp = client.get("/download/j1")
         assert "mybook.mp3" in resp.headers["content-disposition"]
+        assert resp.headers["content-disposition"].startswith("attachment")
+
+    def test_download_preserves_filename_media_type(self, client, monkeypatch):
+        _seed(status="done", filename="mybook.wav", blob_url="https://fake.blob/j1.wav")
+        monkeypatch.setattr(main, "TTS_OUTPUT_FORMAT", "audio-24khz-96kbitrate-mono-mp3")
+        with patch("main._blob_download", return_value=_AUDIO) as mock_download:
+            resp = client.get("/download/j1")
+        assert resp.headers["content-type"].startswith("audio/wav")
+        assert mock_download.call_args.args[2] == "j1.wav"
 
     def test_blob_error_raises_500(self, client):
         _seed(status="done", blob_url="https://fake.blob/j1.mp3")
         with patch("main._blob_download", side_effect=Exception("network error")):
             resp = client.get("/download/j1")
+        assert resp.status_code == 500
+        assert "network error" in resp.json()["detail"]
+
+
+class TestStreamAudio:
+    def test_404_unknown_job(self, client):
+        assert client.get("/stream/nope").status_code == 404
+
+    def test_400_when_job_not_done(self, client):
+        _seed(status="synthesizing", blob_url="https://fake.blob/j1.mp3")
+        resp = client.get("/stream/j1")
+        assert resp.status_code == 400
+        assert "not ready" in resp.json()["detail"]
+
+    def test_500_when_blob_url_missing(self, client):
+        _seed(status="done", blob_url=None)
+        resp = client.get("/stream/j1")
+        assert resp.status_code == 500
+        assert "no blob URL" in resp.json()["detail"]
+
+    def test_streams_blob_bytes_inline(self, client):
+        _seed(status="done", filename="book.mp3", blob_url="https://fake.blob/j1.mp3")
+        with patch("main._blob_download", return_value=_AUDIO):
+            resp = client.get("/stream/j1")
+        assert resp.status_code == 200
+        assert resp.content == _AUDIO
+        assert resp.headers["content-type"].startswith("audio/mpeg")
+        assert resp.headers["content-disposition"].startswith("inline")
+
+    def test_supports_byte_ranges_for_seeking(self, client):
+        _seed(status="done", blob_url="https://fake.blob/j1.mp3")
+        with patch("main._blob_download", return_value=_AUDIO):
+            resp = client.get("/stream/j1", headers={"Range": "bytes=4-7"})
+        assert resp.status_code == 206
+        assert resp.content == _AUDIO[4:8]
+        assert resp.headers["accept-ranges"] == "bytes"
+        assert resp.headers["content-range"] == f"bytes 4-7/{len(_AUDIO)}"
+        assert resp.headers["content-length"] == "4"
+
+    def test_supports_suffix_byte_ranges(self, client):
+        _seed(status="done", blob_url="https://fake.blob/j1.mp3")
+        with patch("main._blob_download", return_value=_AUDIO):
+            resp = client.get("/stream/j1", headers={"Range": "bytes=-4"})
+        assert resp.status_code == 206
+        assert resp.content == _AUDIO[-4:]
+        assert resp.headers["content-range"] == f"bytes {len(_AUDIO) - 4}-{len(_AUDIO) - 1}/{len(_AUDIO)}"
+
+    def test_rejects_unsatisfiable_byte_ranges(self, client):
+        _seed(status="done", blob_url="https://fake.blob/j1.mp3")
+        with patch("main._blob_download", return_value=_AUDIO):
+            resp = client.get("/stream/j1", headers={"Range": f"bytes={len(_AUDIO)}-"})
+        assert resp.status_code == 416
+        assert resp.headers["content-range"] == f"bytes */{len(_AUDIO)}"
+
+    def test_wav_media_type(self, client, monkeypatch):
+        _seed(status="done", filename="book.wav", blob_url="https://fake.blob/j1.wav")
+        monkeypatch.setattr(main, "TTS_OUTPUT_FORMAT", "audio-24khz-96kbitrate-mono-mp3")
+        with patch("main._blob_download", return_value=b"WAV") as mock_download:
+            resp = client.get("/stream/j1")
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("audio/wav")
+        assert mock_download.call_args.args[2] == "j1.wav"
+
+    def test_blob_error_raises_500(self, client):
+        _seed(status="done", blob_url="https://fake.blob/j1.mp3")
+        with patch("main._blob_download", side_effect=Exception("network error")):
+            resp = client.get("/stream/j1")
         assert resp.status_code == 500
         assert "network error" in resp.json()["detail"]
 

@@ -97,6 +97,7 @@
     .done-box { text-align: center; padding: 8px 0; }
     .check-icon { font-size: 3rem; margin-bottom: 12px; }
     .done-box p { font-size: 0.95rem; color: #555; margin-bottom: 4px; }
+    .current-player { width: 100%; margin: 10px 0 12px; }
 
     /* ── Error section ── */
     .error-box { text-align: center; padding: 8px 0; }
@@ -240,6 +241,8 @@
         <p>Your audio is ready.</p>
         <p class="status-detail" id="done-filename"></p>
         <p class="status-detail" id="done-voice"></p>
+        <audio id="current-player" class="current-player" controls preload="metadata"
+               aria-label="Play current audio artifact"></audio>
         <a class="btn btn-success" id="download-link" href="#">⬇ Download Audio</a>
       </div>
       <button class="btn btn-ghost" id="new-btn">Convert another PDF</button>
@@ -330,13 +333,22 @@
     selectedFile    = null;
     selectedVoiceId = null;
     localStorage.removeItem(LS_KEY);
+    clearCurrentPlayer();
     document.getElementById('file-input').value = '';
     document.getElementById('file-chosen-name').textContent = '';
     document.getElementById('file-chosen-name').classList.add('hidden');
+    document.getElementById('done-filename').textContent = '';
     document.getElementById('done-voice').textContent = '';
     document.getElementById('convert-btn').disabled = true;
     show('upload');
     switchTab('convert');
+  }
+
+  function clearCurrentPlayer() {
+    const player = document.getElementById('current-player');
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
   }
 
   // ── Upload area ───────────────────────────────────────────────────────────
@@ -370,6 +382,9 @@
   // ── Upload & job start ────────────────────────────────────────────────────
 
   async function uploadPDF(file) {
+    currentJobId = null;
+    localStorage.removeItem(LS_KEY);
+    clearCurrentPlayer();
     show('status');
     setStatusText('Extracting text from PDF…', 'Connecting to Azure Document Intelligence');
 
@@ -401,17 +416,21 @@
       const resp = await fetch(`/status/${jobId}`);
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.detail || 'Status check failed');
-      handleStatusData(data);
+      if (jobId === currentJobId) handleStatusData(data, jobId);
     } catch (err) {
-      document.getElementById('status-detail').textContent = `Retrying… (${err.message})`;
+      if (jobId === currentJobId) {
+        document.getElementById('status-detail').textContent = `Retrying… (${err.message})`;
+      }
     }
   }
 
-  function handleStatusData({ status, filename, error }) {
+  function handleStatusData({ status, filename, voice_id, error }, jobId) {
+    if (jobId !== currentJobId) return;
+
     if (status === 'done') {
       stopPolling();
-      localStorage.removeItem(LS_KEY);
-      showDone(currentJobId, filename, selectedVoiceId);
+      localStorage.setItem(LS_KEY, jobId);
+      showDone(jobId, filename, voice_id || selectedVoiceId);
     } else if (status === 'failed') {
       stopPolling();
       localStorage.removeItem(LS_KEY);
@@ -429,6 +448,9 @@
 
   function showDone(jobId, filename, voiceId) {
     show('done');
+    const player = document.getElementById('current-player');
+    player.src = `/stream/${encodeURIComponent(jobId)}`;
+    player.load();
     const link = document.getElementById('download-link');
     link.href = `/download/${jobId}`;
     link.setAttribute('download', filename || 'audio.mp3');
