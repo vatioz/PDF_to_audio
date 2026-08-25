@@ -46,8 +46,9 @@ class TestListJobs:
         })
         item = client.get("/jobs").json()[0]
         for field in ("status", "filename", "voice_id", "skip_llm_cleaning",
-                      "created_at", "blob_url", "error", "job_id"):
+                      "created_at", "error", "job_id"):
             assert field in item, f"Missing field: {field}"
+        assert "blob_url" not in item
 
     def test_missing_created_at_sorts_to_end(self, client):
         _seed(

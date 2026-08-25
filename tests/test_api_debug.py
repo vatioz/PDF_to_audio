@@ -69,6 +69,11 @@ class TestDebugEndpoint:
         assert data["voice_id"] == "en-US-Nova:DragonHDLatestNeural"
         assert data["skip_llm_cleaning"] is True
 
+    def test_blob_url_is_not_exposed(self, client):
+        main.jobs["j1"] = {**_BASE_JOB, "blob_url": "https://private.blob/j1.mp3"}
+        data = client.get("/debug/j1").json()
+        assert "blob_url" not in data
+
     def test_paragraph_count_zero_for_empty_file(self, client, tmp_path, monkeypatch):
         job_id = "j1"
         main.jobs[job_id] = dict(_BASE_JOB)

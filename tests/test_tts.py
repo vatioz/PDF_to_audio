@@ -100,6 +100,7 @@ class TestPollTTSJobStateTransitions:
         await _run_poll("j1", status_resp, zip_resp)
         assert main.jobs["j1"]["status"] == "done"
         assert main.jobs["j1"]["blob_url"] == "https://blob/result"
+        assert main.jobs["j1"]["audio_size"] == len(b"AUDIO_DATA")
 
     async def test_succeeded_uploads_audio_bytes(self):
         _seed()

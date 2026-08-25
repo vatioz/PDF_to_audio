@@ -1,4 +1,4 @@
-"""Tests for GET /download/{job_id} and GET /download/{job_id}/text."""
+"""Tests for audio download, inline playback, and text download endpoints."""
 from __future__ import annotations
 
 from unittest.mock import patch
@@ -8,10 +8,12 @@ import main
 _AUDIO = b"\xff\xfb\x90\x00" * 64  # fake MP3 header bytes
 
 
-def _seed(job_id="j1", status="done", filename="book.mp3", blob_url=None):
+def _seed(job_id="j1", status="done", filename="book.mp3", blob_url=None, audio_size=None):
     main.jobs[job_id] = {
         "status": status, "filename": filename, "blob_url": blob_url, "error": None,
     }
+    if audio_size is not None:
+        main.jobs[job_id]["audio_size"] = audio_size
 
 
 class TestDownloadAudio:
@@ -91,8 +93,8 @@ class TestStreamAudio:
         assert resp.headers["content-disposition"].startswith("inline")
 
     def test_supports_byte_ranges_for_seeking(self, client):
-        _seed(status="done", blob_url="https://fake.blob/j1.mp3")
-        with patch("main._blob_download", return_value=_AUDIO):
+        _seed(status="done", blob_url="https://fake.blob/j1.mp3", audio_size=len(_AUDIO))
+        with patch("main._blob_download", return_value=_AUDIO[4:8]):
             resp = client.get("/stream/j1", headers={"Range": "bytes=4-7"})
         assert resp.status_code == 206
         assert resp.content == _AUDIO[4:8]
@@ -100,20 +102,38 @@ class TestStreamAudio:
         assert resp.headers["content-range"] == f"bytes 4-7/{len(_AUDIO)}"
         assert resp.headers["content-length"] == "4"
 
+    def test_fetches_only_requested_range_when_size_is_persisted(self, client):
+        _seed(status="done", blob_url="https://fake.blob/j1.mp3", audio_size=len(_AUDIO))
+        with patch("main._blob_download", return_value=_AUDIO[4:8]) as mock_download:
+            resp = client.get("/stream/j1", headers={"Range": "bytes=4-7"})
+        assert resp.status_code == 206
+        assert resp.content == _AUDIO[4:8]
+        assert mock_download.call_args.kwargs == {"offset": 4, "length": 4}
+
     def test_supports_suffix_byte_ranges(self, client):
-        _seed(status="done", blob_url="https://fake.blob/j1.mp3")
-        with patch("main._blob_download", return_value=_AUDIO):
+        _seed(status="done", blob_url="https://fake.blob/j1.mp3", audio_size=len(_AUDIO))
+        with patch("main._blob_download", return_value=_AUDIO[-4:]):
             resp = client.get("/stream/j1", headers={"Range": "bytes=-4"})
         assert resp.status_code == 206
         assert resp.content == _AUDIO[-4:]
         assert resp.headers["content-range"] == f"bytes {len(_AUDIO) - 4}-{len(_AUDIO) - 1}/{len(_AUDIO)}"
 
     def test_rejects_unsatisfiable_byte_ranges(self, client):
-        _seed(status="done", blob_url="https://fake.blob/j1.mp3")
+        _seed(status="done", blob_url="https://fake.blob/j1.mp3", audio_size=len(_AUDIO))
         with patch("main._blob_download", return_value=_AUDIO):
             resp = client.get("/stream/j1", headers={"Range": f"bytes={len(_AUDIO)}-"})
         assert resp.status_code == 416
         assert resp.headers["content-range"] == f"bytes */{len(_AUDIO)}"
+
+    def test_fetches_blob_size_for_legacy_range_requests(self, client):
+        _seed(status="done", blob_url="https://fake.blob/j1.mp3")
+        with patch("main._blob_size", return_value=len(_AUDIO)) as mock_size:
+            with patch("main._blob_download", return_value=_AUDIO[4:8]) as mock_download:
+                resp = client.get("/stream/j1", headers={"Range": "bytes=4-7"})
+        assert resp.status_code == 206
+        assert resp.content == _AUDIO[4:8]
+        mock_size.assert_called_once()
+        assert mock_download.call_args.kwargs == {"offset": 4, "length": 4}
 
     def test_wav_media_type(self, client, monkeypatch):
         _seed(status="done", filename="book.wav", blob_url="https://fake.blob/j1.wav")

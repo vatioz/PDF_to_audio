@@ -416,7 +416,7 @@
       const resp = await fetch(`/status/${jobId}`);
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.detail || 'Status check failed');
-      if (jobId === currentJobId) handleStatusData(data, jobId);
+      handleStatusData(data, jobId);
     } catch (err) {
       if (jobId === currentJobId) {
         document.getElementById('status-detail').textContent = `Retrying… (${err.message})`;
@@ -504,9 +504,6 @@
         const dlAudio = job.status === 'done'
           ? `<a class="job-dl" href="/download/${job.job_id}" download="${escHtml(job.filename||'')}">&#8659; Audio</a>`
           : '';
-        const dlBlob = job.blob_url
-          ? `<a class="job-dl" href="${escHtml(job.blob_url)}" target="_blank" rel="noopener">&#128279; Blob</a>`
-          : '';
         const skipBadge = job.skip_llm_cleaning
           ? `<span class="badge badge-skip">Skip AI</span>` : '';
         const row = document.createElement('div');
@@ -515,7 +512,7 @@
           `<div class="job-row-top">` +
             `<span class="badge badge-${cls}">${label}</span>` +
             `<span class="job-name" title="${escHtml(job.filename||job.job_id)}">${escHtml(job.filename || job.job_id.slice(0,8)+'…')}</span>` +
-            `<span class="job-actions">${dlAudio}${dlBlob}` +
+            `<span class="job-actions">${dlAudio}` +
               `<button class="job-debug-btn" data-jobid="${job.job_id}" title="Open in Debug tab">&#128269;</button>` +
             `</span>` +
           `</div>` +
