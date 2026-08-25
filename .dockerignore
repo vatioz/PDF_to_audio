@@ -1,0 +1,17 @@
+.git
+.github
+.vscode
+.venv
+venv
+__pycache__
+.pytest_cache
+tests
+docs
+scripts
+.env
+.env.*
+jobs.json
+*_text.txt
+*_text_clean.txt
+*.pyc
+*.md

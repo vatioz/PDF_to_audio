@@ -62,8 +62,13 @@ PDF_to_audio/
 ├── main.py                  # API endpoints, pipeline routines, background loops
 ├── requirements.txt         # Production library dependencies
 ├── requirements-dev.txt     # Developer testing dependencies
+├── Dockerfile               # Runtime-only container image definition
+├── .dockerignore            # Keeps development files and credentials out of builds
+├── scripts/
+│   └── docker-smoke.ps1     # Builds and smoke-tests the local Docker image
 ├── pytest.ini               # Test configuration runner rules
 ├── jobs.json                # (Generated) Local metadata persistence cache
+├── data/                    # (Generated) Host-mounted metadata and text directory
 ├── static/                  # Single-page client dashboard frontend
 │   └── index.html           # Document layout, styles, and controller actions
 └── tests/                   # 104 unit and mock integration test suites
@@ -126,6 +131,36 @@ uvicorn main:app --reload
 ```
 
 Open up your browser to **`http://localhost:8000`** to access the web editor.
+
+### 4. Run with Docker
+
+The image contains only the application and production dependencies. Azure
+settings are injected when the container starts, so credentials are never
+copied into the image. Create a local data directory once, then build and run
+the image from PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force .\data
+docker build -t pdf-to-audio .
+docker run --rm --name pdf-to-audio `
+  --env-file .env `
+  --publish 127.0.0.1:8000:8000 `
+  --volume "${PWD}\data:/app/data" `
+  pdf-to-audio
+```
+
+Open **`http://localhost:8000`** after the container starts. The host binding
+keeps the personal app reachable only from the local PC. The mounted `data`
+directory stores `jobs.json` and extracted text, while generated audio remains
+in the existing private Azure Blob container. If the container is replaced,
+active conversion jobs are marked failed and can be manually re-submitted.
+
+To repeat the build/start smoke check (it uses dummy settings when `.env` is
+not present), run:
+
+```powershell
+.\scripts\docker-smoke.ps1
+```
 
 ---
 
