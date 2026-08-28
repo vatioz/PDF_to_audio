@@ -183,6 +183,7 @@
 
     /* Hidden utility */
     .hidden { display: none !important; }
+    .config-warning { color: #8a4b08; background: #fff6e5; border: 1px solid #f0cf8a; border-radius: 6px; padding: 10px 12px; font-size: 0.82rem; margin-bottom: 14px; }
   </style>
 </head>
 <body>
@@ -199,6 +200,8 @@
 
   <!-- ── Convert tab ── -->
   <div id="tab-convert" class="tab-panel">
+
+    <div id="config-warning" class="config-warning hidden"></div>
 
     <div id="section-upload">
       <div class="upload-options">
@@ -303,6 +306,7 @@
   const sourceSelect = document.getElementById('source-select');
   const webUrlArea = document.getElementById('web-url-area');
   const webUrlInput = document.getElementById('web-url-input');
+  const configWarning = document.getElementById('config-warning');
 
   // ── Tab switching ─────────────────────────────────────────────────────────
 
@@ -404,8 +408,13 @@
   }
 
   convertBtn.addEventListener('click', async () => {
-    if (sourceSelect.value === 'web_page') await uploadWebPage(webUrlInput.value.trim());
-    else if (selectedFile) await uploadPDF(selectedFile);
+    convertBtn.disabled = true;
+    try {
+      if (sourceSelect.value === 'web_page') await uploadWebPage(webUrlInput.value.trim());
+      else if (selectedFile) await uploadPDF(selectedFile);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Conversion could not be started.');
+    }
   });
 
   // ── Upload & job start ────────────────────────────────────────────────────
@@ -434,28 +443,31 @@
       setStatusText('Extracting text from PDF…', 'Document Intelligence is reading the document');
       startPolling(currentJobId);
     } catch (err) {
-      showError(err.message);
+      showError(err instanceof Error ? err.message : 'PDF upload failed.');
     }
 
-    async function uploadWebPage(url) {
-      currentJobId = null;
-      localStorage.removeItem(LS_KEY);
-      clearCurrentPlayer();
-      show('status');
-      setStatusText('Extracting article body…', 'Fetching the public web page safely');
-      selectedVoiceId = document.getElementById('voice-select').value;
-      const formData = new FormData();
-      formData.append('url', url);
-      formData.append('voice_id', selectedVoiceId);
-      formData.append('skip_llm_cleaning', document.getElementById('skip-llm-check').checked ? 'true' : 'false');
-      try {
-        const resp = await fetch('/web-page', { method: 'POST', body: formData });
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.detail || 'Web-page submission failed');
-        currentJobId = data.job_id;
-        localStorage.setItem(LS_KEY, currentJobId);
-        startPolling(currentJobId);
-      } catch (err) { showError(err.message); }
+  }
+
+  async function uploadWebPage(url) {
+    currentJobId = null;
+    localStorage.removeItem(LS_KEY);
+    clearCurrentPlayer();
+    show('status');
+    setStatusText('Extracting article body…', 'Fetching the public web page safely');
+    selectedVoiceId = document.getElementById('voice-select').value;
+    const formData = new FormData();
+    formData.append('url', url);
+    formData.append('voice_id', selectedVoiceId);
+    formData.append('skip_llm_cleaning', document.getElementById('skip-llm-check').checked ? 'true' : 'false');
+    try {
+      const resp = await fetch('/web-page', { method: 'POST', body: formData });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || 'Web-page submission failed');
+      currentJobId = data.job_id;
+      localStorage.setItem(LS_KEY, currentJobId);
+      startPolling(currentJobId);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Web-page submission failed.');
     }
   }
 
@@ -514,6 +526,21 @@
   function showError(msg) {
     show('error');
     document.getElementById('error-message').textContent = msg;
+  }
+
+  async function loadConfigStatus() {
+    try {
+      const resp = await fetch('/config-status');
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data.configured) return;
+      configWarning.textContent = `Conversion is unavailable until the server is configured. Add these variables to .env and restart: ${data.missing.join(', ')}`;
+      configWarning.classList.remove('hidden');
+      convertBtn.disabled = true;
+    } catch (err) {
+      configWarning.textContent = 'Could not check server configuration. Check the browser console and server logs.';
+      configWarning.classList.remove('hidden');
+    }
   }
 
   document.getElementById('cancel-btn').addEventListener('click', reset);
@@ -650,6 +677,7 @@
   // ── On load: resume pending job ───────────────────────────────────────────
 
   window.addEventListener('DOMContentLoaded', () => {
+    loadConfigStatus();
     const savedId = localStorage.getItem(LS_KEY);
     if (savedId) {
       currentJobId = savedId;

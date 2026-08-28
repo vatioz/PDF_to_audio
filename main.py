@@ -48,10 +48,13 @@ logger = logging.getLogger(__name__)
 # ── Config ────────────────────────────────────────────────────────────────────
 
 
+_MISSING_CONFIGURATION: list[str] = []
+
+
 def _require(name: str) -> str:
     val = os.getenv(name, "").strip()
     if not val:
-        raise RuntimeError(f"Required environment variable not set: {name}")
+        _MISSING_CONFIGURATION.append(name)
     return val
 
 
@@ -78,6 +81,12 @@ AZURE_OPENAI_ENDPOINT = os.getenv("AZURE_OPENAI_ENDPOINT", "").strip()
 AZURE_OPENAI_KEY = os.getenv("AZURE_OPENAI_KEY", "").strip()
 AZURE_OPENAI_DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4o").strip()
 LLM_CLEANING_ENABLED = bool(AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_KEY)
+
+
+def _ensure_configured() -> None:
+    if _MISSING_CONFIGURATION:
+        names = ", ".join(_MISSING_CONFIGURATION)
+        raise RuntimeError(f"Azure configuration is incomplete. Set these environment variables in .env: {names}")
 
 SPEECH_API_BASE = (
     f"https://{SPEECH_RESOURCE_NAME}.cognitiveservices.azure.com"
@@ -627,6 +636,7 @@ async def _process_source(job_id: str, source: bytes | str, source_type: str, vo
     Updates jobs[job_id] state throughout.
     """
     try:
+        _ensure_configured()
         if source_type == "pdf":
             logger.info("[%s] Starting DI extraction (%d bytes)", job_id, len(source))
             text = await run_in_threadpool(_di_extract_sync, source)
@@ -785,6 +795,14 @@ async def get_status(job_id: str):
         "display_title": job.get("display_title"),
         "source_url": job.get("source_url"),
         "error": job.get("error"),
+    }
+
+
+@app.get("/config-status")
+async def config_status():
+    return {
+        "configured": not _MISSING_CONFIGURATION,
+        "missing": list(_MISSING_CONFIGURATION),
     }
 
 
