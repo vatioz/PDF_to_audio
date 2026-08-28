@@ -356,15 +356,12 @@ def _llm_clean_sync(text: str) -> str:
         api_key=AZURE_OPENAI_KEY,
         api_version="2024-10-21",
     )
-    response = client.chat.completions.create(
+    response = client.responses.create(
         model=AZURE_OPENAI_DEPLOYMENT,
-        messages=[
-            {"role": "system", "content": _LLM_SYSTEM_PROMPT},
-            {"role": "user", "content": text},
-        ],
-        temperature=0.1,   # low temp — faithful cleanup, not creative rewriting
+        instructions=_LLM_SYSTEM_PROMPT,
+        input=text,
     )
-    result = response.choices[0].message.content or ""
+    result = response.output_text or ""
     if not result.strip():
         raise ValueError("LLM cleaning returned empty text — aborting to avoid submitting blank audio.")
     result = result.strip()

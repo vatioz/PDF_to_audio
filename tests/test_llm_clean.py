@@ -9,19 +9,15 @@ import main
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 def _make_response(content: str | None) -> MagicMock:
-    msg = MagicMock()
-    msg.content = content
-    choice = MagicMock()
-    choice.message = msg
     resp = MagicMock()
-    resp.choices = [choice]
+    resp.output_text = content
     resp.usage = MagicMock()
     return resp
 
 
 def _run(response: MagicMock) -> str:
     mock_client = MagicMock()
-    mock_client.chat.completions.create.return_value = response
+    mock_client.responses.create.return_value = response
     with patch("main.AzureOpenAI", return_value=mock_client):
         return main._llm_clean_sync("some input text for cleaning")
 
@@ -54,27 +50,23 @@ class TestLLMCleanOutput:
 class TestLLMCleanCallArgs:
     def _capture_call(self):
         mock_client = MagicMock()
-        mock_client.chat.completions.create.return_value = _make_response("ok output")
+        mock_client.responses.create.return_value = _make_response("ok output")
         with patch("main.AzureOpenAI", return_value=mock_client):
             main._llm_clean_sync("input text")
-        return mock_client.chat.completions.create.call_args
+        return mock_client.responses.create.call_args
 
     def test_system_prompt_mentions_tts(self):
         call = self._capture_call()
-        messages = call.kwargs["messages"]
-        system_texts = [m["content"] for m in messages if m["role"] == "system"]
-        assert system_texts, "No system message found"
-        assert "TTS" in system_texts[0]
+        assert "TTS" in call.kwargs["instructions"]
 
-    def test_temperature_is_low(self):
+    def test_input_contains_source_text(self):
         call = self._capture_call()
-        assert call.kwargs["temperature"] == pytest.approx(0.1)
+        assert call.kwargs["input"] == "input text"
 
     def test_user_message_contains_input_text(self):
         mock_client = MagicMock()
-        mock_client.chat.completions.create.return_value = _make_response("ok")
+        mock_client.responses.create.return_value = _make_response("ok")
         with patch("main.AzureOpenAI", return_value=mock_client):
             main._llm_clean_sync("my special input")
-        call = mock_client.chat.completions.create.call_args
-        user_texts = [m["content"] for m in call.kwargs["messages"] if m["role"] == "user"]
-        assert any("my special input" in t for t in user_texts)
+        call = mock_client.responses.create.call_args
+        assert call.kwargs["input"] == "my special input"
