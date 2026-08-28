@@ -90,6 +90,13 @@ WEB_FETCH_TIMEOUT = 15.0
 WEB_MAX_BYTES = 2_000_000
 WEB_MAX_REDIRECTS = 3
 WEB_MIN_ARTICLE_CHARS = 200
+_PAYWALL_MARKERS = (
+    "subscribe to continue",
+    "subscription required",
+    "sign in to continue",
+    "log in to continue",
+    "this article is for subscribers",
+)
 
 # ── State ─────────────────────────────────────────────────────────────────────
 
@@ -431,7 +438,6 @@ class _ArticleParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.title_parts: list[str] = []
         self._title_depth = 0
-        self._skip_depth = 0
         self._skip_elements: list[str] = []
         self._article_depth = 0
         self._current: list[str] | None = None
@@ -445,18 +451,17 @@ class _ArticleParser(HTMLParser):
         if tag == "title":
             self._title_depth += 1
         if tag in self._SKIP_TAGS or any(word in classes for word in ("nav", "advert", "sidebar", "cookie", "footer", "header")):
-            self._skip_depth += 1
             self._skip_elements.append(tag)
         if tag in {"article", "main"}:
             self._article_depth += 1
-        if tag in {"p", "h1", "h2", "h3", "li"} and self._skip_depth == 0:
+        if tag in {"p", "h1", "h2", "h3", "li"} and not self._skip_elements:
             self._current = []
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
         if tag == "title" and self._title_depth:
             self._title_depth -= 1
-        if tag in {"p", "h1", "h2", "h3", "li"} and self._current is not None and self._skip_depth == 0:
+        if tag in {"p", "h1", "h2", "h3", "li"} and self._current is not None and not self._skip_elements:
             text = re.sub(r"\s+", " ", html.unescape("".join(self._current))).strip()
             if text:
                 self.paragraphs.append(text)
@@ -467,12 +472,11 @@ class _ArticleParser(HTMLParser):
             self._article_depth -= 1
         if self._skip_elements and self._skip_elements[-1] == tag:
             self._skip_elements.pop()
-            self._skip_depth -= 1
 
     def handle_data(self, data: str) -> None:
         if self._title_depth:
             self.title_parts.append(data)
-        if self._current is not None and self._skip_depth == 0:
+        if self._current is not None and not self._skip_elements:
             self._current.append(data)
 
 
@@ -488,6 +492,8 @@ async def _fetch_web_page(url: str) -> tuple[str, str]:
                         raise ValueError("The web page redirected too many times.")
                     current = _validate_web_url(urljoin(current, location))
                     continue
+                if response.status_code in {401, 402, 403}:
+                    raise ValueError("The web page requires authentication or a subscription.")
                 response.raise_for_status()
                 if int(response.headers.get("content-length", "0") or 0) > WEB_MAX_BYTES:
                     raise ValueError("The web page is too large to process.")
@@ -502,7 +508,10 @@ async def _fetch_web_page(url: str) -> tuple[str, str]:
                     chunks.append(chunk)
                 content = b"".join(chunks)
             parser = _ArticleParser()
-            parser.feed(content.decode(response.encoding or "utf-8", errors="replace"))
+            decoded = content.decode(response.encoding or "utf-8", errors="replace")
+            if any(marker in decoded.lower() for marker in _PAYWALL_MARKERS):
+                raise ValueError("The web page requires authentication or a subscription.")
+            parser.feed(decoded)
             paragraphs = parser.article_paragraphs or parser.paragraphs
             text = "\n\n".join(paragraphs)
             if len(text) < WEB_MIN_ARTICLE_CHARS:
@@ -625,7 +634,6 @@ async def _process_source(job_id: str, source: bytes | str, source_type: str, vo
             logger.info("[%s] Starting web-page extraction", job_id)
             text, title = await _fetch_web_page(source)
             jobs[job_id]["display_title"] = title
-            _save_jobs()
 
         if not text.strip():
             raise ValueError("No readable text could be extracted from the source.")
