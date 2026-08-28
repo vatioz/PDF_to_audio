@@ -187,8 +187,8 @@
 </head>
 <body>
 <div class="card">
-  <h1>PDF → Audio</h1>
-  <p class="subtitle">Convert PDF documents to MP3 audiobooks via Azure AI.</p>
+  <h1>Sources → Audio</h1>
+  <p class="subtitle">Convert PDF documents or public web pages to audiobooks via Azure AI.</p>
 
   <!-- ── Tab bar ── -->
   <div class="tabs">
@@ -201,11 +201,24 @@
   <div id="tab-convert" class="tab-panel">
 
     <div id="section-upload">
+      <div class="upload-options">
+        <label class="option-label">Source
+          <select id="source-select" class="option-select">
+            <option value="pdf">PDF document</option>
+            <option value="web_page">Public web page</option>
+          </select>
+        </label>
+      </div>
       <div class="upload-area" id="upload-area">
         <div class="icon">📄</div>
         <p>Click to select a PDF, or drag &amp; drop here</p>
         <p class="file-chosen hidden" id="file-chosen-name"></p>
         <input type="file" id="file-input" accept=".pdf" style="display:none">
+      </div>
+      <div id="web-url-area" class="hidden">
+        <label class="option-label">Web-page address
+          <input type="url" id="web-url-input" class="option-select" placeholder="https://example.com/article" autocomplete="url">
+        </label>
       </div>
       <div class="upload-options">
         <label class="option-label">Voice
@@ -245,7 +258,7 @@
                aria-label="Play current audio artifact"></audio>
         <a class="btn btn-success" id="download-link" href="#">⬇ Download Audio</a>
       </div>
-      <button class="btn btn-ghost" id="new-btn">Convert another PDF</button>
+      <button class="btn btn-ghost" id="new-btn">Convert another source</button>
     </div>
 
     <div id="section-error" class="hidden">
@@ -287,6 +300,9 @@
   let currentJobId  = null;
   let selectedFile  = null;
   let selectedVoiceId = null;
+  const sourceSelect = document.getElementById('source-select');
+  const webUrlArea = document.getElementById('web-url-area');
+  const webUrlInput = document.getElementById('web-url-input');
 
   // ── Tab switching ─────────────────────────────────────────────────────────
 
@@ -358,6 +374,16 @@
   const fileChosenName = document.getElementById('file-chosen-name');
   const convertBtn     = document.getElementById('convert-btn');
 
+  sourceSelect.addEventListener('change', () => {
+    const web = sourceSelect.value === 'web_page';
+    uploadArea.classList.toggle('hidden', web);
+    webUrlArea.classList.toggle('hidden', !web);
+    convertBtn.disabled = web ? !webUrlInput.value.trim() : !selectedFile;
+  });
+  webUrlInput.addEventListener('input', () => {
+    if (sourceSelect.value === 'web_page') convertBtn.disabled = !webUrlInput.value.trim();
+  });
+
   uploadArea.addEventListener('click', () => fileInput.click());
   uploadArea.addEventListener('dragover', e => { e.preventDefault(); uploadArea.classList.add('dragover'); });
   uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('dragover'));
@@ -377,7 +403,10 @@
     convertBtn.disabled = false;
   }
 
-  convertBtn.addEventListener('click', async () => { if (selectedFile) await uploadPDF(selectedFile); });
+  convertBtn.addEventListener('click', async () => {
+    if (sourceSelect.value === 'web_page') await uploadWebPage(webUrlInput.value.trim());
+    else if (selectedFile) await uploadPDF(selectedFile);
+  });
 
   // ── Upload & job start ────────────────────────────────────────────────────
 
@@ -406,6 +435,27 @@
       startPolling(currentJobId);
     } catch (err) {
       showError(err.message);
+    }
+
+    async function uploadWebPage(url) {
+      currentJobId = null;
+      localStorage.removeItem(LS_KEY);
+      clearCurrentPlayer();
+      show('status');
+      setStatusText('Extracting article body…', 'Fetching the public web page safely');
+      selectedVoiceId = document.getElementById('voice-select').value;
+      const formData = new FormData();
+      formData.append('url', url);
+      formData.append('voice_id', selectedVoiceId);
+      formData.append('skip_llm_cleaning', document.getElementById('skip-llm-check').checked ? 'true' : 'false');
+      try {
+        const resp = await fetch('/web-page', { method: 'POST', body: formData });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || 'Web-page submission failed');
+        currentJobId = data.job_id;
+        localStorage.setItem(LS_KEY, currentJobId);
+        startPolling(currentJobId);
+      } catch (err) { showError(err.message); }
     }
   }
 
@@ -440,7 +490,7 @@
     } else if (status === 'cleaning') {
       setStatusText('Cleaning text with AI…', 'Removing headers, footers, and formatting artifacts');
     } else if (status === 'extracting') {
-      setStatusText('Extracting text from PDF…', 'Document Intelligence is reading the document');
+      setStatusText('Extracting source…', 'The source is being read');
     }
   }
 
@@ -504,6 +554,9 @@
         const dlAudio = job.status === 'done'
           ? `<a class="job-dl" href="/download/${job.job_id}" download="${escHtml(job.filename||'')}">&#8659; Audio</a>`
           : '';
+        const sourceBadge = job.source_type === 'web_page'
+          ? `<span class="badge badge-source">Web page</span>` : '';
+        const sourceTitle = job.display_title || job.filename || job.job_id;
         const skipBadge = job.skip_llm_cleaning
           ? `<span class="badge badge-skip">Skip AI</span>` : '';
         const row = document.createElement('div');
@@ -511,7 +564,7 @@
         row.innerHTML =
           `<div class="job-row-top">` +
             `<span class="badge badge-${cls}">${label}</span>` +
-            `<span class="job-name" title="${escHtml(job.filename||job.job_id)}">${escHtml(job.filename || job.job_id.slice(0,8)+'…')}</span>` +
+            `<span class="job-name" title="${escHtml(sourceTitle)}">${escHtml(sourceTitle)}</span>` +
             `<span class="job-actions">${dlAudio}` +
               `<button class="job-debug-btn" data-jobid="${job.job_id}" title="Open in Debug tab">&#128269;</button>` +
             `</span>` +
@@ -520,7 +573,7 @@
             `<span class="job-id" title="Click to copy">${job.job_id}</span>` +
             `<span class="job-meta">${escHtml(voice)}</span>` +
             `<span class="job-meta">${escHtml(created)}</span>` +
-            skipBadge +
+            sourceBadge + skipBadge +
           `</div>`;
         list.appendChild(row);
       }

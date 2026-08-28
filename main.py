@@ -7,15 +7,21 @@ Run with:  uvicorn main:app --reload
 from __future__ import annotations
 
 import io
+import html
+import ipaddress
 import json
 import logging
 import os
+import re
+import socket
 import uuid
 import zipfile
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from azure.ai.documentintelligence import DocumentIntelligenceClient
@@ -80,6 +86,10 @@ SPEECH_API_BASE = (
 SPEECH_API_VERSION = "2024-04-01"
 
 JOBS_FILE = Path("jobs.json")
+WEB_FETCH_TIMEOUT = 15.0
+WEB_MAX_BYTES = 2_000_000
+WEB_MAX_REDIRECTS = 3
+WEB_MIN_ARTICLE_CHARS = 200
 
 # ── State ─────────────────────────────────────────────────────────────────────
 
@@ -388,6 +398,120 @@ def _audio_media_type(extension: str) -> str:
     return "audio/mpeg" if extension == "mp3" else "audio/wav"
 
 
+def _validate_web_url(value: str) -> str:
+    url = value.strip()
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Only public HTTP or HTTPS web-page addresses are accepted.")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Web-page addresses must use a valid port.") from exc
+    if parsed.username or parsed.password or port not in (None, 80, 443):
+        raise ValueError("Web-page addresses must not contain authentication or unsafe ports.")
+    host = parsed.hostname.lower().rstrip(".")
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+        raise ValueError("Local and private web-page addresses are not allowed.")
+    try:
+        addresses = {ipaddress.ip_address(host)}
+    except ValueError:
+        try:
+            addresses = {ipaddress.ip_address(info[4][0]) for info in socket.getaddrinfo(host, None)}
+        except OSError as exc:
+            raise ValueError("The web-page host could not be resolved.") from exc
+    if any(address.is_private or address.is_loopback or address.is_link_local or address.is_reserved for address in addresses):
+        raise ValueError("Local and private web-page addresses are not allowed.")
+    return url
+
+
+class _ArticleParser(HTMLParser):
+    _SKIP_TAGS = {"script", "style", "nav", "header", "footer", "aside", "form", "noscript"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.title_parts: list[str] = []
+        self._title_depth = 0
+        self._skip_depth = 0
+        self._skip_elements: list[str] = []
+        self._article_depth = 0
+        self._current: list[str] | None = None
+        self.paragraphs: list[str] = []
+        self.article_paragraphs: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        attrs_dict = dict(attrs)
+        classes = (attrs_dict.get("class") or "").lower()
+        if tag == "title":
+            self._title_depth += 1
+        if tag in self._SKIP_TAGS or any(word in classes for word in ("nav", "advert", "sidebar", "cookie", "footer", "header")):
+            self._skip_depth += 1
+            self._skip_elements.append(tag)
+        if tag in {"article", "main"}:
+            self._article_depth += 1
+        if tag in {"p", "h1", "h2", "h3", "li"} and self._skip_depth == 0:
+            self._current = []
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag == "title" and self._title_depth:
+            self._title_depth -= 1
+        if tag in {"p", "h1", "h2", "h3", "li"} and self._current is not None and self._skip_depth == 0:
+            text = re.sub(r"\s+", " ", html.unescape("".join(self._current))).strip()
+            if text:
+                self.paragraphs.append(text)
+                if self._article_depth:
+                    self.article_paragraphs.append(text)
+            self._current = None
+        if tag in {"article", "main"} and self._article_depth:
+            self._article_depth -= 1
+        if self._skip_elements and self._skip_elements[-1] == tag:
+            self._skip_elements.pop()
+            self._skip_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._title_depth:
+            self.title_parts.append(data)
+        if self._current is not None and self._skip_depth == 0:
+            self._current.append(data)
+
+
+async def _fetch_web_page(url: str) -> tuple[str, str]:
+    current = _validate_web_url(url)
+    async with httpx.AsyncClient(timeout=WEB_FETCH_TIMEOUT, follow_redirects=False) as client:
+        for redirect_count in range(WEB_MAX_REDIRECTS + 1):
+            _validate_web_url(current)
+            async with client.stream("GET", current, headers={"User-Agent": "PDF-to-audio/1.0"}) as response:
+                if response.status_code in {301, 302, 303, 307, 308}:
+                    location = response.headers.get("location")
+                    if not location or redirect_count == WEB_MAX_REDIRECTS:
+                        raise ValueError("The web page redirected too many times.")
+                    current = _validate_web_url(urljoin(current, location))
+                    continue
+                response.raise_for_status()
+                if int(response.headers.get("content-length", "0") or 0) > WEB_MAX_BYTES:
+                    raise ValueError("The web page is too large to process.")
+                if "html" not in response.headers.get("content-type", "").lower():
+                    raise ValueError("The address did not return an HTML web page.")
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
+                    if total > WEB_MAX_BYTES:
+                        raise ValueError("The web page is too large to process.")
+                    chunks.append(chunk)
+                content = b"".join(chunks)
+            parser = _ArticleParser()
+            parser.feed(content.decode(response.encoding or "utf-8", errors="replace"))
+            paragraphs = parser.article_paragraphs or parser.paragraphs
+            text = "\n\n".join(paragraphs)
+            if len(text) < WEB_MIN_ARTICLE_CHARS:
+                raise ValueError("No credible article body could be extracted from the web page.")
+            title = re.sub(r"\s+", " ", html.unescape("".join(parser.title_parts))).strip()
+            return text, title or urlparse(current).netloc
+    raise ValueError("The web page could not be fetched.")
+
+
 @dataclass(frozen=True)
 class _AudioArtifact:
     extension: str
@@ -488,17 +612,23 @@ def _parse_byte_range(range_header: str | None, total: int) -> tuple[int, int] |
 # ── Background processing task ────────────────────────────────────────────────
 
 
-async def _process_pdf(job_id: str, pdf_bytes: bytes, voice_id: str, skip_llm: bool) -> None:
+async def _process_source(job_id: str, source: bytes | str, source_type: str, voice_id: str, skip_llm: bool) -> None:
     """
     Background task: extract text from PDF then submit the TTS batch job.
     Updates jobs[job_id] state throughout.
     """
     try:
-        logger.info("[%s] Starting DI extraction (%d bytes)", job_id, len(pdf_bytes))
-        text = await run_in_threadpool(_di_extract_sync, pdf_bytes)
+        if source_type == "pdf":
+            logger.info("[%s] Starting DI extraction (%d bytes)", job_id, len(source))
+            text = await run_in_threadpool(_di_extract_sync, source)
+        else:
+            logger.info("[%s] Starting web-page extraction", job_id)
+            text, title = await _fetch_web_page(source)
+            jobs[job_id]["display_title"] = title
+            _save_jobs()
 
         if not text.strip():
-            raise ValueError("No readable text could be extracted from the PDF.")
+            raise ValueError("No readable text could be extracted from the source.")
 
         logger.info("[%s] Extracted %d chars.", job_id, len(text))
 
@@ -537,6 +667,14 @@ async def _process_pdf(job_id: str, pdf_bytes: bytes, voice_id: str, skip_llm: b
         _save_jobs()
 
 
+async def _process_pdf(job_id: str, pdf_bytes: bytes, voice_id: str, skip_llm: bool) -> None:
+    await _process_source(job_id, pdf_bytes, "pdf", voice_id, skip_llm)
+
+
+async def _process_web_page(job_id: str, url: str, voice_id: str, skip_llm: bool) -> None:
+    await _process_source(job_id, url, "web_page", voice_id, skip_llm)
+
+
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 
@@ -571,7 +709,7 @@ async def upload(
     jobs[job_id] = {
         "status": "extracting",
         "blob_url": None,
-        "filename": f"{stem}.mp3",
+        "filename": f"{stem}.{_audio_extension()}",
         "error": None,
         "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"),
         "voice_id": voice_id,
@@ -581,6 +719,34 @@ async def upload(
 
     background_tasks.add_task(_process_pdf, job_id, pdf_bytes, voice_id, skip_llm_cleaning)
     logger.info("[%s] Job created for '%s' (voice=%s, skip_llm=%s)", job_id, filename, voice_id, skip_llm_cleaning)
+    return {"job_id": job_id}
+
+
+@app.post("/web-page")
+async def upload_web_page(
+    background_tasks: BackgroundTasks,
+    url: str = Form(...),
+    voice_id: str | None = Form(default=None),
+    skip_llm_cleaning: bool = Form(False),
+):
+    try:
+        url = _validate_web_url(url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if voice_id is None:
+        voice_id = TTS_VOICE_ID
+    if voice_id not in TTS_VOICE_IDS:
+        raise HTTPException(status_code=400, detail=f"Invalid voice_id '{voice_id}'. Valid options: {TTS_VOICE_IDS}")
+    job_id = str(uuid.uuid4())
+    host = urlparse(url).hostname or "web-page"
+    jobs[job_id] = {
+        "status": "extracting", "blob_url": None, "filename": f"{host}.{_audio_extension()}", "error": None,
+        "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"),
+        "voice_id": voice_id, "skip_llm_cleaning": skip_llm_cleaning,
+        "source_type": "web_page", "source_url": url, "display_title": host,
+    }
+    _save_jobs()
+    background_tasks.add_task(_process_web_page, job_id, url, voice_id, skip_llm_cleaning)
     return {"job_id": job_id}
 
 
@@ -607,6 +773,9 @@ async def get_status(job_id: str):
         "status": job["status"],
         "filename": job.get("filename"),
         "voice_id": job.get("voice_id"),
+        "source_type": job.get("source_type", "pdf"),
+        "display_title": job.get("display_title"),
+        "source_url": job.get("source_url"),
         "error": job.get("error"),
     }
 
@@ -649,6 +818,9 @@ async def debug_job(job_id: str):
         "status": job["status"],
         "voice_id": job.get("voice_id"),
         "skip_llm_cleaning": job.get("skip_llm_cleaning"),
+        "source_type": job.get("source_type", "pdf"),
+        "display_title": job.get("display_title"),
+        "source_url": job.get("source_url"),
         "raw_text": _file_stats(Path(f"{job_id}_text.txt")),
         "clean_text": _file_stats(Path(f"{job_id}_text_clean.txt")),
         "error": job.get("error"),
