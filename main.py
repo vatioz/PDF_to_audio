@@ -28,7 +28,7 @@ from azure.ai.documentintelligence import DocumentIntelligenceClient
 from azure.core.credentials import AzureKeyCredential
 from azure.storage.blob import BlobServiceClient
 from dotenv import load_dotenv
-from openai import AzureOpenAI
+from openai import OpenAI
 from fastapi import BackgroundTasks, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
@@ -351,10 +351,14 @@ Output ONLY the cleaned text. No commentary, no explanation, no markdown formatt
 
 def _llm_clean_sync(text: str) -> str:
     """Synchronous Azure OpenAI call — run via run_in_threadpool."""
-    client = AzureOpenAI(
-        azure_endpoint=AZURE_OPENAI_ENDPOINT,
+    endpoint = AZURE_OPENAI_ENDPOINT.rstrip("/")
+    if endpoint.endswith("/openai/v1"):
+        base_url = f"{endpoint}/"
+    else:
+        base_url = f"{endpoint}/openai/v1/"
+    client = OpenAI(
+        base_url=base_url,
         api_key=AZURE_OPENAI_KEY,
-        api_version="2024-10-21",
     )
     response = client.responses.create(
         model=AZURE_OPENAI_DEPLOYMENT,

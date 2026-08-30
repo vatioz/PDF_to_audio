@@ -18,7 +18,7 @@ def _make_response(content: str | None) -> MagicMock:
 def _run(response: MagicMock) -> str:
     mock_client = MagicMock()
     mock_client.responses.create.return_value = response
-    with patch("main.AzureOpenAI", return_value=mock_client):
+    with patch("main.OpenAI", return_value=mock_client):
         return main._llm_clean_sync("some input text for cleaning")
 
 
@@ -51,7 +51,7 @@ class TestLLMCleanCallArgs:
     def _capture_call(self):
         mock_client = MagicMock()
         mock_client.responses.create.return_value = _make_response("ok output")
-        with patch("main.AzureOpenAI", return_value=mock_client):
+        with patch("main.OpenAI", return_value=mock_client):
             main._llm_clean_sync("input text")
         return mock_client.responses.create.call_args
 
@@ -66,7 +66,7 @@ class TestLLMCleanCallArgs:
     def test_user_message_contains_input_text(self):
         mock_client = MagicMock()
         mock_client.responses.create.return_value = _make_response("ok")
-        with patch("main.AzureOpenAI", return_value=mock_client):
+        with patch("main.OpenAI", return_value=mock_client):
             main._llm_clean_sync("my special input")
         call = mock_client.responses.create.call_args
         assert call.kwargs["input"] == "my special input"
