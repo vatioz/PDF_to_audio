@@ -9,65 +9,68 @@
 
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #f5f5f5;
+      background: radial-gradient(circle at top left, #eef4ff 0, #f7f9fc 42%, #f3f5f8 100%);
       min-height: 100vh;
       display: flex;
       align-items: center;
       justify-content: center;
-      color: #222;
+      color: #172033;
     }
 
     .card {
-      background: #fff;
-      border-radius: 12px;
-      box-shadow: 0 4px 24px rgba(0,0,0,0.10);
-      padding: 32px 40px 40px;
-      width: 580px;
+      background: rgba(255,255,255,0.94);
+      border: 1px solid rgba(148,163,184,0.22);
+      border-radius: 20px;
+      box-shadow: 0 18px 55px rgba(40,61,95,0.12), 0 2px 8px rgba(40,61,95,0.06);
+      padding: 34px 40px 40px;
+      width: 620px;
       max-width: 95vw;
     }
 
-    h1 { font-size: 1.4rem; font-weight: 700; color: #111; }
-    .subtitle { font-size: 0.85rem; color: #888; margin-top: 4px; margin-bottom: 20px; }
+    h1 { font-size: 1.55rem; letter-spacing: -0.025em; font-weight: 750; color: #172033; }
+    .subtitle { font-size: 0.88rem; color: #718096; margin-top: 6px; margin-bottom: 24px; }
 
     /* ── Tabs ── */
     .tabs {
       display: flex;
-      border-bottom: 2px solid #e8e8e8;
-      margin-bottom: 28px;
+      border-bottom: 1px solid #e7edf5;
+      margin-bottom: 26px;
     }
     .tab {
       background: none; border: none;
-      padding: 8px 20px;
-      font-size: 0.875rem; font-weight: 600; color: #999;
+      padding: 10px 20px;
+      font-size: 0.875rem; font-weight: 600; color: #8b97aa;
       cursor: pointer;
       border-bottom: 2px solid transparent; margin-bottom: -2px;
       transition: color 0.15s, border-color 0.15s;
     }
     .tab:hover { color: #555; }
-    .tab.active { color: #4a7eda; border-bottom-color: #4a7eda; }
+    .tab.active { color: #315fc2; border-bottom-color: #315fc2; }
 
     /* ── Upload section ── */
     .upload-area {
-      border: 2px dashed #d0d0d0; border-radius: 8px;
-      padding: 28px 20px; text-align: center;
-      cursor: pointer; transition: border-color 0.2s, background 0.2s; user-select: none;
+      border: 1.5px dashed #b9c8df; border-radius: 14px;
+      padding: 32px 20px; text-align: center;
+      background: linear-gradient(180deg, #fbfdff, #f6f9fe);
+      cursor: pointer; transition: border-color 0.2s, background 0.2s, transform 0.2s; user-select: none;
     }
-    .upload-area:hover, .upload-area.dragover { border-color: #4a7eda; background: #f0f5ff; }
-    .upload-area .icon { font-size: 2.2rem; margin-bottom: 10px; }
-    .upload-area p { font-size: 0.875rem; color: #555; }
+    .upload-area { margin-top: 18px; }
+    .upload-area:hover, .upload-area.dragover { border-color: #527bd0; background: #eef5ff; transform: translateY(-1px); }
+    .upload-area .icon { display: grid; place-items: center; width: 48px; height: 48px; margin: 0 auto 12px; border-radius: 14px; background: #e4edff; font-size: 1.55rem; }
+    .upload-area p { font-size: 0.88rem; color: #44536b; }
     .upload-area .file-chosen {
       font-size: 0.82rem; color: #4a7eda; font-weight: 600; margin-top: 6px; word-break: break-all;
     }
 
     /* ── Buttons ── */
     .btn {
-      display: inline-block; margin-top: 20px; padding: 11px 24px;
-      border-radius: 7px; font-size: 0.95rem; font-weight: 600;
-      cursor: pointer; border: none; transition: opacity 0.15s, background 0.15s; text-decoration: none;
+      display: inline-block; margin-top: 22px; padding: 13px 24px;
+      border-radius: 10px; font-size: 0.92rem; font-weight: 700;
+      cursor: pointer; border: none; transition: opacity 0.15s, background 0.15s, transform 0.15s; text-decoration: none;
     }
     .btn:disabled { opacity: 0.4; cursor: not-allowed; }
-    .btn-primary { background: #4a7eda; color: #fff; width: 100%; text-align: center; }
-    .btn-primary:hover:not(:disabled) { background: #3a6bcb; }
+    .btn-primary { background: linear-gradient(135deg, #416fd0, #3157b5); color: #fff; width: 100%; text-align: center; box-shadow: 0 8px 18px rgba(49,87,181,0.22); }
+    .btn-primary:hover:not(:disabled) { background: linear-gradient(135deg, #3866c5, #294da8); transform: translateY(-1px); }
     .btn-success { background: #2ecc71; color: #fff; width: 100%; text-align: center; }
     .btn-success:hover { background: #27b960; }
     .btn-ghost {
@@ -109,14 +112,22 @@
     }
 
     /* ── Upload options (voice + LLM toggle) ── */
-    .upload-options { display: flex; gap: 20px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
-    .option-label { font-size: 0.82rem; color: #555; display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .upload-options { display: flex; gap: 14px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
+    .option-label { font-size: 0.76rem; font-weight: 700; letter-spacing: 0.02em; color: #718096; display: flex; flex-direction: column; align-items: stretch; gap: 7px; cursor: pointer; }
     .option-select {
-      font-size: 0.82rem; padding: 4px 8px;
-      border: 1px solid #d0d0d0; border-radius: 5px; background: #fff; color: #222; cursor: pointer;
+      min-height: 42px; width: 100%; font-size: 0.88rem; padding: 9px 12px;
+      border: 1px solid #d7e0ec; border-radius: 9px; background: #fff; color: #24324a; cursor: pointer;
+      outline: none; box-shadow: 0 1px 2px rgba(20,35,60,0.03); transition: border-color 0.15s, box-shadow 0.15s;
     }
-    .option-check { user-select: none; }
-    .option-check input[type="checkbox"] { cursor: pointer; width: 14px; height: 14px; }
+    .option-select:focus, .debug-input:focus { border-color: #5d83d1; box-shadow: 0 0 0 3px rgba(82,123,208,0.14); }
+    .source-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+    .source-button { min-height: 44px; padding: 10px 14px; border: 1px solid #d7e0ec; border-radius: 10px; background: #fff; color: #53627a; font-size: 0.86rem; font-weight: 700; cursor: pointer; transition: border-color 0.15s, background 0.15s, color 0.15s, box-shadow 0.15s; }
+    .source-button:hover { border-color: #9bb3dd; color: #315fc2; }
+    .source-button.active { border-color: #416fd0; background: #eef4ff; color: #3157b5; box-shadow: 0 0 0 3px rgba(82,123,208,0.1); }
+    #web-url-area { margin-top: 16px; }
+    #web-url-input { width: 100%; }
+    .option-check { flex-direction: row; align-items: center; gap: 9px; padding-top: 25px; user-select: none; font-size: 0.82rem; font-weight: 600; letter-spacing: 0; color: #53627a; }
+    .option-check input[type="checkbox"] { accent-color: #416fd0; cursor: pointer; width: 17px; height: 17px; }
 
     /* ── History tab ── */
     .history-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
@@ -183,12 +194,21 @@
 
     /* Hidden utility */
     .hidden { display: none !important; }
+    .config-warning { color: #8a4b08; background: #fff6e5; border: 1px solid #f0cf8a; border-radius: 6px; padding: 10px 12px; font-size: 0.82rem; margin-bottom: 14px; }
+    @media (max-width: 560px) {
+      body { align-items: flex-start; padding: 18px 0; }
+      .card { padding: 26px 20px 28px; border-radius: 16px; }
+      .upload-options { gap: 12px; }
+      .source-picker { grid-template-columns: 1fr; }
+      .option-label { width: 100%; }
+      .option-check { width: auto; padding-top: 8px; }
+    }
   </style>
 </head>
 <body>
 <div class="card">
-  <h1>PDF → Audio</h1>
-  <p class="subtitle">Convert PDF documents to MP3 audiobooks via Azure AI.</p>
+  <h1>Sources → Audio</h1>
+  <p class="subtitle">Convert PDF documents or web page sources to audiobooks via Azure AI.</p>
 
   <!-- ── Tab bar ── -->
   <div class="tabs">
@@ -200,12 +220,27 @@
   <!-- ── Convert tab ── -->
   <div id="tab-convert" class="tab-panel">
 
+    <div id="config-warning" class="config-warning hidden"></div>
+
     <div id="section-upload">
+      <div class="upload-options">
+        <div class="option-label">Source
+          <div class="source-picker" role="group" aria-label="Source type">
+            <button type="button" class="source-button active" data-source="pdf" aria-pressed="true">PDF document</button>
+            <button type="button" class="source-button" data-source="web_page" aria-pressed="false">Web page source</button>
+          </div>
+        </div>
+      </div>
       <div class="upload-area" id="upload-area">
         <div class="icon">📄</div>
         <p>Click to select a PDF, or drag &amp; drop here</p>
         <p class="file-chosen hidden" id="file-chosen-name"></p>
         <input type="file" id="file-input" accept=".pdf" style="display:none">
+      </div>
+      <div id="web-url-area" class="hidden">
+        <label class="option-label">Web-page address
+          <input type="url" id="web-url-input" class="option-select" placeholder="https://example.com/article" autocomplete="url">
+        </label>
       </div>
       <div class="upload-options">
         <label class="option-label">Voice
@@ -245,7 +280,7 @@
                aria-label="Play current audio artifact"></audio>
         <a class="btn btn-success" id="download-link" href="#">⬇ Download Audio</a>
       </div>
-      <button class="btn btn-ghost" id="new-btn">Convert another PDF</button>
+      <button class="btn btn-ghost" id="new-btn">Convert another source</button>
     </div>
 
     <div id="section-error" class="hidden">
@@ -287,6 +322,10 @@
   let currentJobId  = null;
   let selectedFile  = null;
   let selectedVoiceId = null;
+  let selectedSource = 'pdf';
+  const webUrlArea = document.getElementById('web-url-area');
+  const webUrlInput = document.getElementById('web-url-input');
+  const configWarning = document.getElementById('config-warning');
 
   // ── Tab switching ─────────────────────────────────────────────────────────
 
@@ -358,6 +397,25 @@
   const fileChosenName = document.getElementById('file-chosen-name');
   const convertBtn     = document.getElementById('convert-btn');
 
+  function setSource(source) {
+    selectedSource = source;
+    const web = source === 'web_page';
+    document.querySelectorAll('.source-button').forEach(button => {
+      const active = button.dataset.source === source;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    uploadArea.classList.toggle('hidden', web);
+    webUrlArea.classList.toggle('hidden', !web);
+    convertBtn.disabled = web ? !webUrlInput.value.trim() : !selectedFile;
+  }
+  document.querySelectorAll('.source-button').forEach(button =>
+    button.addEventListener('click', () => setSource(button.dataset.source))
+  );
+  webUrlInput.addEventListener('input', () => {
+    if (selectedSource === 'web_page') convertBtn.disabled = !webUrlInput.value.trim();
+  });
+
   uploadArea.addEventListener('click', () => fileInput.click());
   uploadArea.addEventListener('dragover', e => { e.preventDefault(); uploadArea.classList.add('dragover'); });
   uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('dragover'));
@@ -377,7 +435,15 @@
     convertBtn.disabled = false;
   }
 
-  convertBtn.addEventListener('click', async () => { if (selectedFile) await uploadPDF(selectedFile); });
+  convertBtn.addEventListener('click', async () => {
+    convertBtn.disabled = true;
+    try {
+      if (selectedSource === 'web_page') await uploadWebPage(webUrlInput.value.trim());
+      else if (selectedFile) await uploadPDF(selectedFile);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Conversion could not be started.');
+    }
+  });
 
   // ── Upload & job start ────────────────────────────────────────────────────
 
@@ -405,7 +471,31 @@
       setStatusText('Extracting text from PDF…', 'Document Intelligence is reading the document');
       startPolling(currentJobId);
     } catch (err) {
-      showError(err.message);
+      showError(err instanceof Error ? err.message : 'PDF upload failed.');
+    }
+
+  }
+
+  async function uploadWebPage(url) {
+    currentJobId = null;
+    localStorage.removeItem(LS_KEY);
+    clearCurrentPlayer();
+    show('status');
+    setStatusText('Extracting article body…', 'Fetching the public web page safely');
+    selectedVoiceId = document.getElementById('voice-select').value;
+    const formData = new FormData();
+    formData.append('url', url);
+    formData.append('voice_id', selectedVoiceId);
+    formData.append('skip_llm_cleaning', document.getElementById('skip-llm-check').checked ? 'true' : 'false');
+    try {
+      const resp = await fetch('/web-page', { method: 'POST', body: formData });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || 'Web-page submission failed');
+      currentJobId = data.job_id;
+      localStorage.setItem(LS_KEY, currentJobId);
+      startPolling(currentJobId);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Web-page submission failed.');
     }
   }
 
@@ -440,7 +530,7 @@
     } else if (status === 'cleaning') {
       setStatusText('Cleaning text with AI…', 'Removing headers, footers, and formatting artifacts');
     } else if (status === 'extracting') {
-      setStatusText('Extracting text from PDF…', 'Document Intelligence is reading the document');
+      setStatusText('Extracting source…', 'The source is being read');
     }
   }
 
@@ -464,6 +554,21 @@
   function showError(msg) {
     show('error');
     document.getElementById('error-message').textContent = msg;
+  }
+
+  async function loadConfigStatus() {
+    try {
+      const resp = await fetch('/config-status');
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data.configured) return;
+      configWarning.textContent = `Conversion is unavailable until the server is configured. Add these variables to .env and restart: ${data.missing.join(', ')}`;
+      configWarning.classList.remove('hidden');
+      convertBtn.disabled = true;
+    } catch (err) {
+      configWarning.textContent = 'Could not check server configuration. Check the browser console and server logs.';
+      configWarning.classList.remove('hidden');
+    }
   }
 
   document.getElementById('cancel-btn').addEventListener('click', reset);
@@ -504,6 +609,9 @@
         const dlAudio = job.status === 'done'
           ? `<a class="job-dl" href="/download/${job.job_id}" download="${escHtml(job.filename||'')}">&#8659; Audio</a>`
           : '';
+        const sourceBadge = job.source_type === 'web_page'
+          ? `<span class="badge badge-source">Web page</span>` : '';
+        const sourceTitle = job.display_title || job.filename || job.job_id;
         const skipBadge = job.skip_llm_cleaning
           ? `<span class="badge badge-skip">Skip AI</span>` : '';
         const row = document.createElement('div');
@@ -511,7 +619,7 @@
         row.innerHTML =
           `<div class="job-row-top">` +
             `<span class="badge badge-${cls}">${label}</span>` +
-            `<span class="job-name" title="${escHtml(job.filename||job.job_id)}">${escHtml(job.filename || job.job_id.slice(0,8)+'…')}</span>` +
+            `<span class="job-name" title="${escHtml(sourceTitle)}">${escHtml(sourceTitle)}</span>` +
             `<span class="job-actions">${dlAudio}` +
               `<button class="job-debug-btn" data-jobid="${job.job_id}" title="Open in Debug tab">&#128269;</button>` +
             `</span>` +
@@ -520,7 +628,7 @@
             `<span class="job-id" title="Click to copy">${job.job_id}</span>` +
             `<span class="job-meta">${escHtml(voice)}</span>` +
             `<span class="job-meta">${escHtml(created)}</span>` +
-            skipBadge +
+            sourceBadge + skipBadge +
           `</div>`;
         list.appendChild(row);
       }
@@ -597,6 +705,7 @@
   // ── On load: resume pending job ───────────────────────────────────────────
 
   window.addEventListener('DOMContentLoaded', () => {
+    loadConfigStatus();
     const savedId = localStorage.getItem(LS_KEY);
     if (savedId) {
       currentJobId = savedId;
