@@ -62,8 +62,13 @@ PDF_to_audio/
 ├── main.py                  # API endpoints, pipeline routines, background loops
 ├── requirements.txt         # Production library dependencies
 ├── requirements-dev.txt     # Developer testing dependencies
+├── Dockerfile               # Runtime-only container image definition
+├── .dockerignore            # Keeps development files and credentials out of builds
+├── scripts/
+│   └── docker-smoke.ps1     # Builds and smoke-tests the local Docker image
 ├── pytest.ini               # Test configuration runner rules
 ├── jobs.json                # (Generated) Local metadata persistence cache
+├── data/                    # (Generated) Host-mounted metadata and text directory
 ├── static/                  # Single-page client dashboard frontend
 │   └── index.html           # Document layout, styles, and controller actions
 └── tests/                   # 104 unit and mock integration test suites
@@ -126,6 +131,30 @@ uvicorn main:app --reload
 ```
 
 Open up your browser to **`http://localhost:8000`** to access the web editor.
+
+### 4. Run with Docker
+
+From the repository folder, create the persistent data directory, build the
+image, and launch the container:
+
+```powershell
+New-Item -ItemType Directory -Force .\data
+docker build -t pdf-to-audio:latest .
+docker run --rm --name pdf-to-audio `
+  --env-file .env `
+  --publish 127.0.0.1:8000:8000 `
+  --volume "${PWD}\data:/app/data" `
+  pdf-to-audio:latest
+```
+
+Open **`http://localhost:8000`**. The `.env` file supplies Azure settings at
+startup, and `.\data` preserves job history and extracted text.
+
+To run the Docker smoke check:
+
+```powershell
+.\scripts\docker-smoke.ps1
+```
 
 ---
 

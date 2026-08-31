@@ -94,7 +94,10 @@ SPEECH_API_BASE = (
 )
 SPEECH_API_VERSION = "2024-04-01"
 
-JOBS_FILE = Path("jobs.json")
+DATA_DIR = Path(os.getenv("DATA_DIR", "."))
+JOBS_FILE = DATA_DIR / "jobs.json"
+RAW_TEXT_SUFFIX = "_text.txt"
+CLEAN_TEXT_SUFFIX = "_text_clean.txt"
 WEB_FETCH_TIMEOUT = 15.0
 WEB_MAX_BYTES = 2_000_000
 WEB_MAX_REDIRECTS = 3
@@ -122,15 +125,17 @@ def _load_jobs() -> None:
     if JOBS_FILE.exists():
         with JOBS_FILE.open() as f:
             jobs = json.load(f)
-        # "extracting" and "cleaning" jobs cannot be fully resumed after restart.
-        # ("cleaning" could technically re-read the saved text file, but for simplicity
-        #  we also mark it failed so the user just re-uploads.)
-        _non_resumable = {"extracting", "cleaning"}
+        # Processing jobs cannot be fully resumed after restart, so the user
+        # can submit the source again instead of duplicating work.
+        _non_resumable = {"extracting", "cleaning", "synthesizing"}
         changed = False
         for job in jobs.values():
             if job["status"] in _non_resumable:
                 job["status"] = "failed"
-                job["error"] = "Server restarted during processing. Please re-upload."
+                job["error"] = (
+                    "Server restarted during processing. "
+                    "Please submit the source again."
+                )
                 changed = True
             if "created_at" not in job:
                 job["created_at"] = "2026-06-30T09:00:00"
@@ -142,8 +147,18 @@ def _load_jobs() -> None:
 
 
 def _save_jobs() -> None:
+    JOBS_FILE.parent.mkdir(parents=True, exist_ok=True)
     with JOBS_FILE.open("w") as f:
         json.dump(jobs, f, indent=2)
+
+
+def _data_path(filename: str) -> Path:
+    return DATA_DIR / filename
+
+
+def _text_path(job_id: str, *, cleaned: bool = False) -> Path:
+    suffix = CLEAN_TEXT_SUFFIX if cleaned else RAW_TEXT_SUFFIX
+    return _data_path(f"{job_id}{suffix}")
 
 
 # ── App lifecycle ─────────────────────────────────────────────────────────────
@@ -652,7 +667,7 @@ async def _process_source(job_id: str, source: bytes | str, source_type: str, vo
         logger.info("[%s] Extracted %d chars.", job_id, len(text))
 
         # ── Save raw extracted text to disk for inspection ─────────────────
-        Path(f"{job_id}_text.txt").write_text(text, encoding="utf-8")
+        _text_path(job_id).write_text(text, encoding="utf-8")
 
         jobs[job_id]["char_count"] = len(text)
         _save_jobs()
@@ -663,7 +678,7 @@ async def _process_source(job_id: str, source: bytes | str, source_type: str, vo
             _save_jobs()
             logger.info("[%s] Running LLM text cleanup...", job_id)
             text = await run_in_threadpool(_llm_clean_sync, text)
-            Path(f"{job_id}_text_clean.txt").write_text(text, encoding="utf-8")
+            _text_path(job_id, cleaned=True).write_text(text, encoding="utf-8")
             logger.info("[%s] LLM-cleaned text: %d chars.", job_id, len(text))
             jobs[job_id]["char_count"] = len(text)
             _save_jobs()
@@ -848,8 +863,8 @@ async def debug_job(job_id: str):
         "source_type": job.get("source_type", "pdf"),
         "display_title": job.get("display_title"),
         "source_url": job.get("source_url"),
-        "raw_text": _file_stats(Path(f"{job_id}_text.txt")),
-        "clean_text": _file_stats(Path(f"{job_id}_text_clean.txt")),
+        "raw_text": _file_stats(_text_path(job_id)),
+        "clean_text": _file_stats(_text_path(job_id, cleaned=True)),
         "error": job.get("error"),
     }
 
@@ -946,8 +961,8 @@ async def download_text(job_id: str):
     if job_id not in jobs:
         raise HTTPException(status_code=404, detail="Job not found.")
 
-    clean_file = Path(f"{job_id}_text_clean.txt")
-    raw_file = Path(f"{job_id}_text.txt")
+    clean_file = _text_path(job_id, cleaned=True)
+    raw_file = _text_path(job_id)
 
     if clean_file.exists():
         text_path, label = clean_file, "clean"
