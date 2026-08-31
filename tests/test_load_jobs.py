@@ -22,7 +22,7 @@ class TestStatusMigration:
         _write(tmp_jobs_file, {"a": {"status": "extracting", "created_at": "2026-01-01T00:00:00"}})
         main._load_jobs()
         assert main.jobs["a"]["status"] == "failed"
-        assert "submit the PDF source" in main.jobs["a"]["error"]
+        assert "submit the source" in main.jobs["a"]["error"]
 
     def test_cleaning_marked_failed(self, tmp_jobs_file):
         _write(tmp_jobs_file, {"a": {"status": "cleaning", "created_at": "2026-01-01T00:00:00"}})
@@ -75,7 +75,7 @@ class TestPersistence:
         saved = json.loads(tmp_jobs_file.read_text())
         assert saved["a"]["status"] == "failed"
         assert saved["a"]["error"] == (
-            "Server restarted during processing. Please submit the PDF source again."
+            "Server restarted during processing. Please submit the source again."
         )
 
     def test_no_save_when_nothing_changed(self, tmp_jobs_file, monkeypatch):
