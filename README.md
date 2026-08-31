@@ -134,29 +134,23 @@ Open up your browser to **`http://localhost:8000`** to access the web editor.
 
 ### 4. Run with Docker
 
-The image contains only the application and production dependencies. Azure
-settings are injected when the container starts, so credentials are never
-copied into the image. Create a local data directory once, then build and run
-the image from PowerShell:
+From the repository folder, create the persistent data directory, build the
+image, and launch the container:
 
 ```powershell
 New-Item -ItemType Directory -Force .\data
-docker build -t pdf-to-audio .
+docker build -t pdf-to-audio:latest .
 docker run --rm --name pdf-to-audio `
   --env-file .env `
   --publish 127.0.0.1:8000:8000 `
   --volume "${PWD}\data:/app/data" `
-  pdf-to-audio
+  pdf-to-audio:latest
 ```
 
-Open **`http://localhost:8000`** after the container starts. The host binding
-keeps the personal app reachable only from the local PC. The mounted `data`
-directory stores `jobs.json` and extracted text, while generated audio remains
-in the existing private Azure Blob container. If the container is replaced,
-active conversion jobs are marked failed and can be manually re-submitted.
+Open **`http://localhost:8000`**. The `.env` file supplies Azure settings at
+startup, and `.\data` preserves job history and extracted text.
 
-To repeat the build/start smoke check (it uses dummy settings when `.env` is
-not present), run:
+To run the Docker smoke check:
 
 ```powershell
 .\scripts\docker-smoke.ps1
